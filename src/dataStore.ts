@@ -1,0 +1,294 @@
+import { randomUUID } from 'node:crypto';
+
+import {
+  DifficultyLevel,
+  ExplanationEvent,
+  StudentStrategyProfile,
+  WeakPointSnapshot,
+} from './strategy-engine/types.js';
+
+export interface Student {
+  id: string;
+  name?: string;
+  grade: string;
+  region?: string;
+  textbookVersion?: string;
+  mathLevel?: string;
+  targetScore?: number;
+  dailyStudyMinutes?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Session {
+  id: string;
+  studentId: string;
+  sessionType: string;
+  sourceType: string;
+  currentStage: string;
+  status: 'active' | 'completed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuestionAnalysis {
+  id: string;
+  sessionId: string;
+  studentId: string;
+  subject: string;
+  originalQuestionText?: string;
+  originalImageUrl?: string;
+  questionType: string;
+  knowledgePoints: string[];
+  difficulty: DifficultyLevel;
+  likelyStuckPoints: string[];
+  explanationContent: {
+    guidedQuestions: string[];
+    hints: string[];
+    fullSolutionSteps: string[];
+    finalAnswer: string;
+  };
+  createdAt: string;
+}
+
+export interface PracticeQuestion {
+  id: string;
+  analysisId: string;
+  studentId: string;
+  questionText: string;
+  difficulty: DifficultyLevel;
+  variantType: 'basic' | 'similar' | 'advanced';
+  answerReference: string;
+  explanation: string;
+  createdAt: string;
+}
+
+export interface PracticeAttempt {
+  id: string;
+  practiceQuestionId: string;
+  studentId: string;
+  answerText?: string;
+  result: 'correct' | 'incorrect' | 'partial';
+  confidenceLevel?: 'low' | 'medium' | 'high';
+  submittedAt: string;
+}
+
+export interface StrategyAdjustmentLog {
+  id: string;
+  studentId: string;
+  previousStrategy: StudentStrategyProfile;
+  newStrategy: StudentStrategyProfile;
+  triggerReason: string;
+  createdAt: string;
+}
+
+const now = (): string => new Date().toISOString();
+
+function createDefaultStrategyProfile(studentId: string): StudentStrategyProfile {
+  return {
+    studentId,
+    preferredExplanationStyle: 'guided',
+    preferredDifficultyStart: 'basic',
+    hintToleranceLevel: 'medium',
+    fullSolutionDependencyScore: 0,
+    hintAbsorptionScore: 0,
+    difficultyReadinessScore: 0,
+    practiceConfidenceLevel: 'medium',
+  };
+}
+
+class InMemoryDataStore {
+  students = new Map<string, Student>();
+  sessions = new Map<string, Session>();
+  analyses = new Map<string, QuestionAnalysis>();
+  practiceQuestions = new Map<string, PracticeQuestion>();
+  practiceAttempts = new Map<string, PracticeAttempt[]>();
+  explanationEvents = new Map<string, ExplanationEvent[]>();
+  weakPoints = new Map<string, WeakPointSnapshot[]>();
+  strategyProfiles = new Map<string, StudentStrategyProfile>();
+  strategyLogs = new Map<string, StrategyAdjustmentLog[]>();
+
+  createStudent(input: Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'grade'> & { grade?: string }): Student {
+    const timestamp = now();
+    const student: Student = {
+      id: randomUUID(),
+      grade: input.grade ?? '初三',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...input,
+    };
+
+    this.students.set(student.id, student);
+    this.strategyProfiles.set(student.id, createDefaultStrategyProfile(student.id));
+    this.weakPoints.set(student.id, []);
+    this.strategyLogs.set(student.id, []);
+    return student;
+  }
+
+  getStudent(studentId: string): Student | undefined {
+    return this.students.get(studentId);
+  }
+
+  createSession(input: {
+    studentId: string;
+    sessionType: string;
+    sourceType: string;
+  }): Session {
+    const timestamp = now();
+    const session: Session = {
+      id: randomUUID(),
+      currentStage: 'created',
+      status: 'active',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...input,
+    };
+
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  updateSession(sessionId: string, patch: Partial<Session>): Session | undefined {
+    const current = this.sessions.get(sessionId);
+    if (!current) {
+      return undefined;
+    }
+
+    const next = { ...current, ...patch, updatedAt: now() };
+    this.sessions.set(sessionId, next);
+    return next;
+  }
+
+  getActiveSession(studentId: string): Session | undefined {
+    return [...this.sessions.values()]
+      .filter((session) => session.studentId === studentId && session.status === 'active')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  }
+
+  createAnalysis(input: Omit<QuestionAnalysis, 'id' | 'createdAt'>): QuestionAnalysis {
+    const analysis: QuestionAnalysis = {
+      id: randomUUID(),
+      createdAt: now(),
+      ...input,
+    };
+
+    this.analyses.set(analysis.id, analysis);
+    this.updateSession(analysis.sessionId, { currentStage: 'guiding' });
+    return analysis;
+  }
+
+  getAnalysis(analysisId: string): QuestionAnalysis | undefined {
+    return this.analyses.get(analysisId);
+  }
+
+  addExplanationEvent(sessionId: string, event: ExplanationEvent & { analysisId: string; studentId: string }): void {
+    const events = this.explanationEvents.get(sessionId) ?? [];
+    events.push(event);
+    this.explanationEvents.set(sessionId, events);
+  }
+
+  getExplanationEvents(sessionId: string): ExplanationEvent[] {
+    return this.explanationEvents.get(sessionId) ?? [];
+  }
+
+  createPracticeQuestions(input: {
+    analysisId: string;
+    studentId: string;
+    questions: Array<Omit<PracticeQuestion, 'id' | 'analysisId' | 'studentId' | 'createdAt'>>;
+  }): PracticeQuestion[] {
+    const created = input.questions.map((question) => {
+      const item: PracticeQuestion = {
+        id: randomUUID(),
+        analysisId: input.analysisId,
+        studentId: input.studentId,
+        createdAt: now(),
+        ...question,
+      };
+
+      this.practiceQuestions.set(item.id, item);
+      return item;
+    });
+
+    const analysis = this.getAnalysis(input.analysisId);
+    if (analysis) {
+      this.updateSession(analysis.sessionId, { currentStage: 'practice_generated' });
+    }
+
+    return created;
+  }
+
+  getPracticeQuestion(practiceQuestionId: string): PracticeQuestion | undefined {
+    return this.practiceQuestions.get(practiceQuestionId);
+  }
+
+  addPracticeAttempt(input: Omit<PracticeAttempt, 'id' | 'submittedAt'>): PracticeAttempt {
+    const attempt: PracticeAttempt = {
+      id: randomUUID(),
+      submittedAt: now(),
+      ...input,
+    };
+
+    const list = this.practiceAttempts.get(input.practiceQuestionId) ?? [];
+    list.push(attempt);
+    this.practiceAttempts.set(input.practiceQuestionId, list);
+    return attempt;
+  }
+
+  getAttemptsForAnalysis(analysisId: string): PracticeAttempt[] {
+    const questionIds = [...this.practiceQuestions.values()]
+      .filter((question) => question.analysisId === analysisId)
+      .map((question) => question.id);
+
+    return questionIds.flatMap((questionId) => this.practiceAttempts.get(questionId) ?? []);
+  }
+
+  getStrategyProfile(studentId: string): StudentStrategyProfile {
+    return this.strategyProfiles.get(studentId) ?? createDefaultStrategyProfile(studentId);
+  }
+
+  saveStrategyProfile(profile: StudentStrategyProfile): void {
+    this.strategyProfiles.set(profile.studentId, profile);
+  }
+
+  addStrategyLog(log: StrategyAdjustmentLog): void {
+    const logs = this.strategyLogs.get(log.studentId) ?? [];
+    logs.unshift(log);
+    this.strategyLogs.set(log.studentId, logs);
+  }
+
+  getStrategyLogs(studentId: string): StrategyAdjustmentLog[] {
+    return this.strategyLogs.get(studentId) ?? [];
+  }
+
+  updateWeakPoint(studentId: string, knowledgePoint: string, wasCorrect: boolean): WeakPointSnapshot {
+    const points = this.weakPoints.get(studentId) ?? [];
+    const existing = points.find((item) => item.knowledgePoint === knowledgePoint);
+
+    if (!existing) {
+      const created: WeakPointSnapshot = {
+        knowledgePoint,
+        wrongCount: wasCorrect ? 0 : 1,
+        practiceCount: 1,
+        correctCount: wasCorrect ? 1 : 0,
+      };
+      points.push(created);
+      this.weakPoints.set(studentId, points);
+      return created;
+    }
+
+    existing.practiceCount += 1;
+    if (wasCorrect) {
+      existing.correctCount += 1;
+    } else {
+      existing.wrongCount += 1;
+    }
+
+    return existing;
+  }
+
+  getWeakPoints(studentId: string): WeakPointSnapshot[] {
+    return (this.weakPoints.get(studentId) ?? []).sort((a, b) => b.wrongCount - a.wrongCount);
+  }
+}
+
+export const store = new InMemoryDataStore();
