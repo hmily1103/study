@@ -13,7 +13,7 @@ export interface Student {
   grade: string;
   region?: string;
   textbookVersion?: string;
-  mathLevel?: string;
+  englishLevel?: string;
   targetScore?: number;
   dailyStudyMinutes?: number;
   createdAt: string;
@@ -51,11 +51,19 @@ export interface QuestionAnalysis {
   createdAt: string;
 }
 
+export interface PracticeQuestionOption {
+  label: 'A' | 'B' | 'C' | 'D';
+  text: string;
+}
+
 export interface PracticeQuestion {
   id: string;
   analysisId: string;
   studentId: string;
   questionText: string;
+  prompt?: string;
+  options: PracticeQuestionOption[];
+  correctOption: 'A' | 'B' | 'C' | 'D';
   difficulty: DifficultyLevel;
   variantType: 'basic' | 'similar' | 'advanced';
   answerReference: string;
@@ -70,6 +78,7 @@ export interface PracticeAttempt {
   answerText?: string;
   result: 'correct' | 'incorrect' | 'partial';
   confidenceLevel?: 'low' | 'medium' | 'high';
+  selectedOption?: 'A' | 'B' | 'C' | 'D';
   submittedAt: string;
 }
 
@@ -107,6 +116,7 @@ class InMemoryDataStore {
   weakPoints = new Map<string, WeakPointSnapshot[]>();
   strategyProfiles = new Map<string, StudentStrategyProfile>();
   strategyLogs = new Map<string, StrategyAdjustmentLog[]>();
+  processedAttemptIds = new Set<string>();
 
   createStudent(input: Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'grade'> & { grade?: string }): Student {
     const timestamp = now();
@@ -129,11 +139,7 @@ class InMemoryDataStore {
     return this.students.get(studentId);
   }
 
-  createSession(input: {
-    studentId: string;
-    sessionType: string;
-    sourceType: string;
-  }): Session {
+  createSession(input: { studentId: string; sessionType: string; sourceType: string }): Session {
     const timestamp = now();
     const session: Session = {
       id: randomUUID(),
@@ -221,6 +227,12 @@ class InMemoryDataStore {
     return this.practiceQuestions.get(practiceQuestionId);
   }
 
+  getSeenQuestionPrompts(studentId: string, analysisId?: string): string[] {
+    return [...this.practiceQuestions.values()]
+      .filter((question) => question.studentId === studentId && (!analysisId || question.analysisId !== analysisId))
+      .map((question) => question.prompt ?? question.questionText);
+  }
+
   addPracticeAttempt(input: Omit<PracticeAttempt, 'id' | 'submittedAt'>): PracticeAttempt {
     const attempt: PracticeAttempt = {
       id: randomUUID(),
@@ -240,6 +252,16 @@ class InMemoryDataStore {
       .map((question) => question.id);
 
     return questionIds.flatMap((questionId) => this.practiceAttempts.get(questionId) ?? []);
+  }
+
+  getUnevaluatedAttemptsForAnalysis(analysisId: string): PracticeAttempt[] {
+    return this.getAttemptsForAnalysis(analysisId).filter((attempt) => !this.processedAttemptIds.has(attempt.id));
+  }
+
+  markAttemptsProcessed(attemptIds: string[]): void {
+    for (const attemptId of attemptIds) {
+      this.processedAttemptIds.add(attemptId);
+    }
   }
 
   getStrategyProfile(studentId: string): StudentStrategyProfile {

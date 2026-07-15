@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import cors from 'cors';
 import express from 'express';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { analyzeQuestion, generatePracticeSet } from './analysisMock.js';
 import { store } from './dataStore.js';
@@ -57,22 +57,6 @@ app.get('/api/v1/students/:studentId', (req, res) => {
   );
 });
 
-app.get('/api/v1/students/:studentId/active-session', (req, res) => {
-  const session = store.getActiveSession(req.params.studentId);
-  if (!session) {
-    res.json(ok({ canResume: false }));
-    return;
-  }
-
-  res.json(
-    ok({
-      sessionId: session.id,
-      currentStage: session.currentStage,
-      canResume: true,
-    }),
-  );
-});
-
 app.get('/api/v1/students/:studentId/strategy-profile', (req, res) => {
   const student = store.getStudent(req.params.studentId);
   if (!student) {
@@ -88,22 +72,6 @@ app.get('/api/v1/students/:studentId/strategy-profile', (req, res) => {
   );
 });
 
-app.get('/api/v1/students/:studentId/dashboard', (req, res) => {
-  const student = store.getStudent(req.params.studentId);
-  if (!student) {
-    res.status(404).json(notFound('student not found'));
-    return;
-  }
-
-  res.json(
-    ok({
-      weakPoints: store.getWeakPoints(student.id),
-      strategyProfile: store.getStrategyProfile(student.id),
-      latestLogs: store.getStrategyLogs(student.id).slice(0, 5),
-    }),
-  );
-});
-
 app.post('/api/v1/sessions', (req, res) => {
   const { studentId, sessionType, sourceType } = req.body ?? {};
   if (!store.getStudent(studentId)) {
@@ -113,7 +81,7 @@ app.post('/api/v1/sessions', (req, res) => {
 
   const session = store.createSession({
     studentId,
-    sessionType: sessionType ?? 'wrong_question_tutoring',
+    sessionType: sessionType ?? 'english_practice',
     sourceType: sourceType ?? 'text',
   });
 
@@ -137,7 +105,7 @@ app.post('/api/v1/question-analyses', (req, res) => {
   const analysis = store.createAnalysis({
     sessionId,
     studentId,
-    subject: '数学',
+    subject: '英语',
     originalQuestionText: questionText,
     originalImageUrl: imageUrl,
     questionType: analysisResult.questionType,
@@ -166,6 +134,7 @@ app.post('/api/v1/question-analyses', (req, res) => {
 app.post('/api/v1/explanation-events', (req, res) => {
   const { sessionId, analysisId, studentId, eventType, eventValue } = req.body ?? {};
   const analysis = store.getAnalysis(analysisId);
+
   if (!analysis || analysis.sessionId !== sessionId || analysis.studentId !== studentId) {
     res.status(404).json(notFound('analysis not found'));
     return;
@@ -189,35 +158,52 @@ app.post('/api/v1/explanation-events', (req, res) => {
 app.post('/api/v1/practice-questions/generate', (req, res) => {
   const { analysisId, studentId } = req.body ?? {};
   const analysis = store.getAnalysis(analysisId);
+
   if (!analysis || analysis.studentId !== studentId) {
     res.status(404).json(notFound('analysis not found'));
     return;
   }
 
   const strategy = store.getStrategyProfile(studentId);
-  const preferredStart = strategy.preferredDifficultyStart;
-  const allQuestions = generatePracticeSet(analysis.knowledgePoints);
-  const filteredQuestions = allQuestions.filter((question) => {
-    if (preferredStart === 'basic') {
-      return question.difficulty !== 'advanced';
-    }
+  const weakPoint = store.getWeakPoints(studentId).find((item) => item.knowledgePoint === analysis.knowledgePoints[0]);
+  const seenPrompts = store.getSeenQuestionPrompts(studentId, analysisId);
+  const prioritizeBasics = Boolean(weakPoint && weakPoint.wrongCount >= weakPoint.correctCount && weakPoint.practiceCount >= 2);
 
-    return true;
+  const selectedQuestions = generatePracticeSet(analysis.knowledgePoints, {
+    preferredStart: strategy.preferredDifficultyStart,
+    seenPrompts,
+    targetCount: 3,
+    prioritizeBasics,
   });
 
   const created = store.createPracticeQuestions({
     analysisId,
     studentId,
-    questions: filteredQuestions,
+    questions: selectedQuestions.map((question) => ({
+      questionText: question.prompt,
+      prompt: question.prompt,
+      options: question.options,
+      correctOption: question.correctOption,
+      difficulty: question.difficulty,
+      variantType: question.variantType,
+      answerReference: question.answerReference,
+      explanation: question.explanation,
+    })),
   });
 
   res.json(
     ok({
       sessionStage: 'practice_generated',
       strategyUsed: strategy,
+      selectionMeta: {
+        prioritizeBasics,
+        seenPromptCount: seenPrompts.length,
+      },
       questions: created.map((question) => ({
         practiceQuestionId: question.id,
+        prompt: question.prompt,
         questionText: question.questionText,
+        options: question.options,
         difficulty: question.difficulty,
         variantType: question.variantType,
       })),
@@ -226,27 +212,42 @@ app.post('/api/v1/practice-questions/generate', (req, res) => {
 });
 
 app.post('/api/v1/practice-attempts', (req, res) => {
-  const { practiceQuestionId, studentId, answerText, result, confidenceLevel } = req.body ?? {};
+  const { practiceQuestionId, studentId, selectedOption, confidenceLevel } = req.body ?? {};
   const practiceQuestion = store.getPracticeQuestion(practiceQuestionId);
+
   if (!practiceQuestion || practiceQuestion.studentId !== studentId) {
     res.status(404).json(notFound('practice question not found'));
     return;
   }
 
+  const selected = String(selectedOption ?? '').toUpperCase() as 'A' | 'B' | 'C' | 'D';
+  const isCorrect = selected === practiceQuestion.correctOption;
+
   const attempt = store.addPracticeAttempt({
     practiceQuestionId,
     studentId,
-    answerText,
-    result,
+    selectedOption: selected,
+    answerText: selected,
+    result: isCorrect ? 'correct' : 'incorrect',
     confidenceLevel,
   });
 
   const primaryKnowledgePoint = store.getAnalysis(practiceQuestion.analysisId)?.knowledgePoints[0];
   if (primaryKnowledgePoint) {
-    store.updateWeakPoint(studentId, primaryKnowledgePoint, result === 'correct');
+    store.updateWeakPoint(studentId, primaryKnowledgePoint, isCorrect);
   }
 
-  res.json(ok({ recorded: true, sessionStage: 'practicing', attempt }));
+  res.json(
+    ok({
+      recorded: true,
+      sessionStage: 'practicing',
+      attempt,
+      isCorrect,
+      correctOption: practiceQuestion.correctOption,
+      answerReference: practiceQuestion.answerReference,
+      explanation: practiceQuestion.explanation,
+    }),
+  );
 });
 
 app.post('/api/v1/strategy/evaluate', (req, res) => {
@@ -261,7 +262,8 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
 
   const previous = store.getStrategyProfile(studentId);
   const events = store.getExplanationEvents(analysis.sessionId);
-  const attempts = store.getAttemptsForAnalysis(analysisId).map((attempt) => {
+  const rawAttempts = store.getUnevaluatedAttemptsForAnalysis(analysisId);
+  const attempts = rawAttempts.map((attempt) => {
     const question = store.getPracticeQuestion(attempt.practiceQuestionId);
     return {
       result: attempt.result,
@@ -269,6 +271,18 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
     };
   });
   const weakPoint = store.getWeakPoints(studentId).find((item) => item.knowledgePoint === analysis.knowledgePoints[0]);
+
+  if (!attempts.length) {
+    res.json(
+      ok({
+        previousStrategy: previous,
+        updatedStrategy: previous,
+        reasons: ['没有新的作答记录，本次不重复累计分数'],
+        weakPoints: store.getWeakPoints(studentId),
+      }),
+    );
+    return;
+  }
 
   const decision = evaluateStrategyUpdate({
     profile: previous,
@@ -289,6 +303,7 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
   };
 
   store.saveStrategyProfile(nextProfile);
+  store.markAttemptsProcessed(rawAttempts.map((attempt) => attempt.id));
   store.addStrategyLog({
     id: randomUUID(),
     studentId,
