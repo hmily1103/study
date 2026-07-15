@@ -1,18 +1,6 @@
 import { PracticeQuestionOption } from './dataStore.js';
+import type { AnalysisResult } from './analysisService.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
-
-interface MockAnalysisResult {
-  questionType: string;
-  knowledgePoints: string[];
-  difficulty: DifficultyLevel;
-  likelyStuckPoints: string[];
-  explanationContent: {
-    guidedQuestions: string[];
-    hints: string[];
-    fullSolutionSteps: string[];
-    finalAnswer: string;
-  };
-}
 
 export interface PracticeSeed {
   prompt: string;
@@ -117,7 +105,7 @@ function selectFromPool(pool: PracticeSeed[], options: PracticeSelectionOptions 
   return picked;
 }
 
-export function analyzeQuestion(questionText: string, studentComment?: string): MockAnalysisResult {
+export function analyzeQuestion(questionText: string, studentComment?: string): AnalysisResult {
   const text = `${questionText} ${studentComment ?? ''}`.toLowerCase();
 
   if (text.includes('yesterday') || text.includes('last ') || text.includes('ago') || text.includes('went')) {

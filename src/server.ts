@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 
-import { analyzeQuestion, generatePracticeSet } from './analysisMock.js';
+import { generatePracticeSet } from './analysisMock.js';
+import { analyzeQuestion, getAnalysisRuntimeStatus } from './analysisService.js';
 import { store } from './dataStore.js';
+import { clearLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
+import { defaultStudentMemory } from './studentMemory.js';
 import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
@@ -30,6 +33,46 @@ function notFound(message: string) {
 
 app.get('/health', (_req, res) => {
   res.json(ok({ status: 'healthy' }));
+});
+
+app.get('/api/v1/runtime-status', (_req, res) => {
+  res.json(
+    ok({
+      analysis: getAnalysisRuntimeStatus(),
+      studentMemory: defaultStudentMemory,
+    }),
+  );
+});
+
+app.post('/api/v1/runtime-config', (req, res) => {
+  const { provider, apiKey, model } = req.body ?? {};
+  if (!provider || !apiKey || !model) {
+    res.status(400).json({ code: 400, message: 'provider, apiKey and model are required', data: null });
+    return;
+  }
+
+  saveLlmRuntimeConfig({
+    provider: provider === 'deepseek' ? 'deepseek' : 'openai',
+    apiKey: String(apiKey).trim(),
+    model: String(model).trim(),
+  });
+
+  res.json(
+    ok({
+      saved: true,
+      analysis: getAnalysisRuntimeStatus(),
+    }),
+  );
+});
+
+app.delete('/api/v1/runtime-config', (_req, res) => {
+  clearLlmRuntimeConfig();
+  res.json(
+    ok({
+      cleared: true,
+      analysis: getAnalysisRuntimeStatus(),
+    }),
+  );
 });
 
 app.get('/', (_req, res) => {
@@ -88,7 +131,7 @@ app.post('/api/v1/sessions', (req, res) => {
   res.json(ok({ sessionId: session.id, status: session.status, currentStage: session.currentStage }));
 });
 
-app.post('/api/v1/question-analyses', (req, res) => {
+app.post('/api/v1/question-analyses', async (req, res) => {
   const { studentId, sessionId, questionText, imageUrl, studentComment } = req.body ?? {};
   if (!store.getStudent(studentId)) {
     res.status(404).json(notFound('student not found'));
@@ -101,7 +144,7 @@ app.post('/api/v1/question-analyses', (req, res) => {
     return;
   }
 
-  const analysisResult = analyzeQuestion(String(questionText ?? ''), studentComment);
+  const analysisResult = await analyzeQuestion(String(questionText ?? ''), studentComment);
   const analysis = store.createAnalysis({
     sessionId,
     studentId,

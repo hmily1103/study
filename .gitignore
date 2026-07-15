@@ -6,3 +6,12 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# local runtime config & secrets (do not commit)
+.local/
+
+# workbuddy project memory (private, local only)
+.workbuddy/
+
+# temp build snapshot
+tmp_index_snapshot.html

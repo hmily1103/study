@@ -92,6 +92,11 @@
         color: var(--success);
         font-size: 14px;
       }
+      .status.info {
+        display: block;
+        background: #eef4ff;
+        color: #315ea8;
+      }
       .tag {
         display: inline-flex;
         padding: 4px 10px;
@@ -144,10 +149,32 @@
       <section class="hero">
         <h1>英语陪跑 Agent</h1>
         <p>这版已经不再只是演示策略，而是能直接做题、即时判分、给出讲解，并在一轮练习后更新策略画像。你可以把它当成一个可用的英语练习页原型。</p>
+        <div id="runtimeStatus" class="status info" style="margin-top: 14px;">正在检查当前分析模式...</div>
       </section>
 
       <div class="layout">
         <section class="panel stack">
+          <div>
+            <h2>0. 大模型配置</h2>
+            <div class="grid-2">
+              <label>提供商
+                <select id="llmProvider">
+                  <option value="openai">OpenAI</option>
+                  <option value="deepseek">DeepSeek</option>
+                </select>
+              </label>
+              <label>模型名<input id="openaiModel" placeholder="例如 gpt-5 / deepseek-chat" /></label>
+            </div>
+            <div class="grid-2">
+              <label>API Key<input id="openaiApiKey" type="password" placeholder="请输入 API Key" /></label>
+              <div class="small" id="llmConfigHint" style="align-self:end;">配置会保存在当前项目本地，仅供这个本地服务使用。</div>
+            </div>
+            <div class="button-row" style="margin-top: 12px;">
+              <button id="saveLlmConfigBtn">保存大模型配置</button>
+              <button id="clearLlmConfigBtn" class="secondary">清除大模型配置</button>
+            </div>
+          </div>
+
           <div>
             <h2>1. 学生信息</h2>
             <div class="grid-2">
@@ -229,6 +256,7 @@
         practiceQuestions: [],
         answeredQuestionIds: new Set(),
         latestResults: {},
+        runtimeStatus: null,
       };
 
       const $ = (id) => document.getElementById(id);
@@ -241,6 +269,34 @@
         const el = $('studentStatus');
         el.style.display = 'block';
         el.textContent = message;
+      }
+
+      function renderRuntimeStatus() {
+        const el = $('runtimeStatus');
+        if (!state.runtimeStatus) {
+          el.textContent = '正在检查当前分析模式...';
+          return;
+        }
+
+        const analysis = state.runtimeStatus.analysis || {};
+        const studentMemory = state.runtimeStatus.studentMemory || {};
+        if (analysis.openaiConfigured) {
+          el.textContent = `当前分析模式：${analysis.provider || analysis.preferredProvider} 优先${analysis.model ? `（模型：${analysis.model}）` : ''}；失败时自动回退到 Mock。当前长期画像：${studentMemory.region || '未设置'} / ${studentMemory.gradeStage || '未设置'} / ${studentMemory.examGoal || '未设置'}。`;
+          $('llmConfigHint').textContent = `当前已配置：${analysis.provider || 'provider'} / ${analysis.model || '未显示模型'}${analysis.apiKeyMasked ? ` / Key：${analysis.apiKeyMasked}` : ''}`;
+          return;
+        }
+
+        el.textContent = `当前分析模式：Mock 分析（尚未配置大模型）。当前长期画像：${studentMemory.region || '未设置'} / ${studentMemory.gradeStage || '未设置'} / ${studentMemory.examGoal || '未设置'}。`;
+        $('llmConfigHint').textContent = '当前未配置大模型，保存后会立即用于题目分析。';
+      }
+
+      function applyStudentMemoryDefaults() {
+        const memory = state.runtimeStatus?.studentMemory;
+        if (!memory) return;
+        $('studentName').value = memory.name || $('studentName').value;
+        $('targetScore').value = String(memory.targetScore ?? $('targetScore').value);
+        $('dailyStudyMinutes').value = String(memory.dailyStudyMinutes ?? $('dailyStudyMinutes').value);
+        if (memory.englishLevel) $('englishLevel').value = memory.englishLevel;
       }
 
       function renderState() {
@@ -359,6 +415,63 @@
         return payload.data;
       }
 
+      async function loadRuntimeStatus() {
+        try {
+          state.runtimeStatus = await api('/api/v1/runtime-status');
+        } catch (error) {
+          state.runtimeStatus = {
+            analysis: {
+              openaiConfigured: false,
+              preferredProvider: 'mock',
+              provider: null,
+              model: null,
+              apiKeyMasked: null,
+            },
+            studentMemory: null,
+          };
+        }
+        applyStudentMemoryDefaults();
+        if (state.runtimeStatus?.analysis?.provider) $('llmProvider').value = state.runtimeStatus.analysis.provider;
+        if (state.runtimeStatus?.analysis?.model) $('openaiModel').value = state.runtimeStatus.analysis.model;
+        renderRuntimeStatus();
+      }
+
+      async function saveRuntimeConfig() {
+        try {
+          const data = await api('/api/v1/runtime-config', 'POST', {
+            provider: $('llmProvider').value,
+            apiKey: $('openaiApiKey').value,
+            model: $('openaiModel').value,
+          });
+          state.runtimeStatus = {
+            ...(state.runtimeStatus || {}),
+            analysis: data.analysis,
+          };
+          $('openaiApiKey').value = '';
+          renderRuntimeStatus();
+          setStatus('大模型配置已保存，后续分析会优先走你选择的提供商。');
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      async function clearRuntimeConfig() {
+        try {
+          const data = await api('/api/v1/runtime-config', 'DELETE');
+          state.runtimeStatus = {
+            ...(state.runtimeStatus || {}),
+            analysis: data.analysis,
+          };
+          $('openaiApiKey').value = '';
+          $('openaiModel').value = '';
+          $('llmProvider').value = 'openai';
+          renderRuntimeStatus();
+          setStatus('大模型配置已清除，当前已回到 Mock 分析。');
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
       async function generatePractice() {
         if (!state.analysisId) return alert('请先分析题目');
         try {
@@ -401,18 +514,38 @@
         }
       }
 
+      async function ensureStudentExists() {
+        if (state.studentId) return state.studentId;
+        const data = await api('/api/v1/students', 'POST', {
+          name: $('studentName').value,
+          targetScore: Number($('targetScore').value),
+          dailyStudyMinutes: Number($('dailyStudyMinutes').value),
+          englishLevel: $('englishLevel').value,
+          grade: state.runtimeStatus?.studentMemory?.gradeStage || '开学初三',
+          region: state.runtimeStatus?.studentMemory?.region || '辽宁锦州',
+          textbookVersion: state.runtimeStatus?.studentMemory?.textbookVersion || '辽宁锦州中考适配英语陪练版',
+        });
+        state.studentId = data.studentId;
+        renderState();
+        return state.studentId;
+      }
+
+      async function ensureSessionExists() {
+        await ensureStudentExists();
+        if (state.sessionId) return state.sessionId;
+        const data = await api('/api/v1/sessions', 'POST', {
+          studentId: state.studentId,
+          sessionType: 'english_practice',
+          sourceType: 'text',
+        });
+        state.sessionId = data.sessionId;
+        renderState();
+        return state.sessionId;
+      }
+
       $('createStudentBtn').addEventListener('click', async () => {
         try {
-          const data = await api('/api/v1/students', 'POST', {
-            name: $('studentName').value,
-            targetScore: Number($('targetScore').value),
-            dailyStudyMinutes: Number($('dailyStudyMinutes').value),
-            englishLevel: $('englishLevel').value,
-            region: '辽宁锦州',
-            textbookVersion: '英语陪练演示版',
-          });
-          state.studentId = data.studentId;
-          renderState();
+          await ensureStudentExists();
           setStatus(`学生已创建，studentId: ${state.studentId}`);
         } catch (error) {
           alert(error.message);
@@ -420,15 +553,8 @@
       });
 
       $('createSessionBtn').addEventListener('click', async () => {
-        if (!state.studentId) return alert('请先创建学生');
         try {
-          const data = await api('/api/v1/sessions', 'POST', {
-            studentId: state.studentId,
-            sessionType: 'english_practice',
-            sourceType: 'text',
-          });
-          state.sessionId = data.sessionId;
-          renderState();
+          await ensureSessionExists();
           setStatus(`会话已创建，sessionId: ${state.sessionId}`);
         } catch (error) {
           alert(error.message);
@@ -436,8 +562,8 @@
       });
 
       $('analyzeBtn').addEventListener('click', async () => {
-        if (!state.studentId || !state.sessionId) return alert('请先创建学生和会话');
         try {
+          await ensureSessionExists();
           const data = await api('/api/v1/question-analyses', 'POST', {
             studentId: state.studentId,
             sessionId: state.sessionId,
@@ -495,13 +621,18 @@
             analysisId: state.analysisId,
           });
           renderStrategy(data);
-          setStatus('策略画像已更新，可以开始下一轮练习');
+          setStatus('策略画像已更新，可以开始下一轮练习。');
         } catch (error) {
           alert(error.message);
         }
       });
 
+      $('saveLlmConfigBtn').addEventListener('click', saveRuntimeConfig);
+      $('clearLlmConfigBtn').addEventListener('click', clearRuntimeConfig);
+
       renderState();
+      renderRuntimeStatus();
+      loadRuntimeStatus();
     </script>
   </body>
-  </html>
+</html>
