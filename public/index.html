@@ -166,9 +166,10 @@
               <label>模型名<input id="openaiModel" placeholder="例如 gpt-5 / deepseek-chat" /></label>
             </div>
             <div class="grid-2">
-              <label>API Key<input id="openaiApiKey" type="password" placeholder="请输入 API Key" /></label>
+              <label>API Key<input id="openaiApiKey" type="password" placeholder="已记住则留空，修改时再填" /></label>
               <div class="small" id="llmConfigHint" style="align-self:end;">配置会保存在当前项目本地，仅供这个本地服务使用。</div>
             </div>
+            <div class="small" style="margin-top:8px;">已记住配置：修改提供商或模型后直接点“保存”即可，无需重填 API Key。</div>
             <div class="button-row" style="margin-top: 12px;">
               <button id="saveLlmConfigBtn">保存大模型配置</button>
               <button id="clearLlmConfigBtn" class="secondary">清除大模型配置</button>
@@ -176,7 +177,12 @@
           </div>
 
           <div>
-            <h2>1. 学生信息</h2>
+            <h2>1. 学生信息（默认面向辽宁中考英语）</h2>
+            <label>已保存的学生（点一下即可切换，无需重复填写）
+              <select id="studentSelect">
+                <option value="">＋ 新建学生</option>
+              </select>
+            </label>
             <div class="grid-2">
               <label>学生姓名<input id="studentName" value="小林" /></label>
               <label>目标分数<input id="targetScore" type="number" value="105" /></label>
@@ -191,9 +197,10 @@
                 </select>
               </label>
             </div>
+            <div class="small">地区 / 年级固定为：辽宁 · 初三 · 中考英语（已记住，无需填写）</div>
             <div class="button-row" style="margin-top: 12px;">
-              <button id="createStudentBtn">创建学生</button>
-              <button id="createSessionBtn" class="secondary">创建陪练会话</button>
+              <button id="saveStudentBtn">保存并选择该学生</button>
+              <button id="deleteStudentBtn" class="secondary">删除选中学生</button>
             </div>
             <div id="studentStatus" class="status" style="display:none; margin-top:12px;"></div>
           </div>
@@ -257,6 +264,7 @@
         answeredQuestionIds: new Set(),
         latestResults: {},
         runtimeStatus: null,
+        studentList: [],
       };
 
       const $ = (id) => document.getElementById(id);
@@ -521,13 +529,54 @@
           targetScore: Number($('targetScore').value),
           dailyStudyMinutes: Number($('dailyStudyMinutes').value),
           englishLevel: $('englishLevel').value,
-          grade: state.runtimeStatus?.studentMemory?.gradeStage || '开学初三',
-          region: state.runtimeStatus?.studentMemory?.region || '辽宁锦州',
-          textbookVersion: state.runtimeStatus?.studentMemory?.textbookVersion || '辽宁锦州中考适配英语陪练版',
         });
         state.studentId = data.studentId;
+        await loadStudentList();
+        if (state.studentId) $('studentSelect').value = state.studentId;
         renderState();
         return state.studentId;
+      }
+
+      async function loadStudentList() {
+        try {
+          const data = await api('/api/v1/students');
+          state.studentList = data.students || [];
+        } catch (error) {
+          state.studentList = [];
+        }
+        const sel = $('studentSelect');
+        const keepId = state.studentId;
+        sel.innerHTML =
+          '<option value="">＋ 新建学生</option>' +
+          state.studentList
+            .map((s) => `<option value="${s.id}">${s.name}（${s.region}·${s.gradeStage}）</option>`)
+            .join('');
+        if (keepId && state.studentList.some((s) => s.id === keepId)) {
+          sel.value = keepId;
+        } else if (state.studentList.length) {
+          const recent = state.studentList[state.studentList.length - 1];
+          sel.value = recent.id;
+          applyStudentToForm(recent);
+          state.studentId = recent.id;
+          setStatus(`已选择学生：${recent.name}（${recent.region}·${recent.gradeStage}），无需重复填写。`);
+        } else {
+          sel.value = '';
+        }
+      }
+
+      function applyStudentToForm(s) {
+        $('studentName').value = s.name || '小林';
+        $('targetScore').value = String(s.targetScore ?? 105);
+        $('dailyStudyMinutes').value = String(s.dailyStudyMinutes ?? 45);
+        if (s.englishLevel) $('englishLevel').value = s.englishLevel;
+      }
+
+      function selectStudentById(id) {
+        const s = state.studentList.find((x) => x.id === id);
+        if (!s) return;
+        applyStudentToForm(s);
+        state.studentId = id;
+        setStatus(`已选择学生：${s.name}（${s.region}·${s.gradeStage}），无需重复填写。`);
       }
 
       async function ensureSessionExists() {
@@ -543,19 +592,56 @@
         return state.sessionId;
       }
 
-      $('createStudentBtn').addEventListener('click', async () => {
+      $('studentSelect').addEventListener('change', () => {
+        const id = $('studentSelect').value;
+        if (!id) {
+          state.studentId = '';
+          $('studentName').value = '小林';
+          $('targetScore').value = '105';
+          $('dailyStudyMinutes').value = '45';
+          $('englishLevel').value = '一般';
+          setStatus('已切换为新建学生，默认辽宁中考英语。');
+          return;
+        }
+        selectStudentById(id);
+      });
+
+      $('saveStudentBtn').addEventListener('click', async () => {
         try {
-          await ensureStudentExists();
-          setStatus(`学生已创建，studentId: ${state.studentId}`);
+          const id = $('studentSelect').value;
+          const body = {
+            name: $('studentName').value,
+            targetScore: Number($('targetScore').value),
+            dailyStudyMinutes: Number($('dailyStudyMinutes').value),
+            englishLevel: $('englishLevel').value,
+          };
+          if (id) {
+            await api(`/api/v1/students/${id}`, 'PUT', body);
+            setStatus('已更新学生信息。');
+          } else {
+            const data = await api('/api/v1/students', 'POST', body);
+            state.studentId = data.studentId;
+            setStatus(`学生已创建并选中：${data.student.name}（${data.student.region}·${data.student.gradeStage}）`);
+          }
+          await loadStudentList();
+          if (state.studentId) $('studentSelect').value = state.studentId;
         } catch (error) {
           alert(error.message);
         }
       });
 
-      $('createSessionBtn').addEventListener('click', async () => {
+      $('deleteStudentBtn').addEventListener('click', async () => {
+        const id = $('studentSelect').value;
+        if (!id) {
+          setStatus('当前是新建学生，无需删除。');
+          return;
+        }
+        if (!confirm('确定删除该学生？本次服务运行内的练习记录将清空。')) return;
         try {
-          await ensureSessionExists();
-          setStatus(`会话已创建，sessionId: ${state.sessionId}`);
+          await api(`/api/v1/students/${id}`, 'DELETE');
+          state.studentId = '';
+          await loadStudentList();
+          setStatus('已删除该学生。');
         } catch (error) {
           alert(error.message);
         }
@@ -633,6 +719,7 @@
       renderState();
       renderRuntimeStatus();
       loadRuntimeStatus();
+      loadStudentList();
     </script>
   </body>
 </html>

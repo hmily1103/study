@@ -135,6 +135,26 @@ class InMemoryDataStore {
     return student;
   }
 
+  loadStudent(input: Student): void {
+    this.students.set(input.id, input);
+    if (!this.strategyProfiles.has(input.id)) {
+      this.strategyProfiles.set(input.id, createDefaultStrategyProfile(input.id));
+    }
+    if (!this.weakPoints.has(input.id)) {
+      this.weakPoints.set(input.id, []);
+    }
+    if (!this.strategyLogs.has(input.id)) {
+      this.strategyLogs.set(input.id, []);
+    }
+  }
+
+  removeStudent(studentId: string): void {
+    this.students.delete(studentId);
+    this.strategyProfiles.delete(studentId);
+    this.weakPoints.delete(studentId);
+    this.strategyLogs.delete(studentId);
+  }
+
   getStudent(studentId: string): Student | undefined {
     return this.students.get(studentId);
   }

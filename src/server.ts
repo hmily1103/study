@@ -8,8 +8,10 @@ import express from 'express';
 import { generatePracticeSet } from './analysisMock.js';
 import { analyzeQuestion, getAnalysisRuntimeStatus } from './analysisService.js';
 import { store } from './dataStore.js';
-import { clearLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
+import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
+import { deleteStudent, loadStudents, upsertStudent } from './localStudentStore.js';
+import type { PersistedStudent } from './localStudentStore.js';
 import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
@@ -46,15 +48,20 @@ app.get('/api/v1/runtime-status', (_req, res) => {
 
 app.post('/api/v1/runtime-config', (req, res) => {
   const { provider, apiKey, model } = req.body ?? {};
-  if (!provider || !apiKey || !model) {
+  const existing = loadLlmRuntimeConfig();
+  const nextProvider = provider || existing?.provider;
+  const nextApiKey = apiKey || existing?.apiKey;
+  const nextModel = model || existing?.model;
+
+  if (!nextProvider || !nextApiKey || !nextModel) {
     res.status(400).json({ code: 400, message: 'provider, apiKey and model are required', data: null });
     return;
   }
 
   saveLlmRuntimeConfig({
-    provider: provider === 'deepseek' ? 'deepseek' : 'openai',
-    apiKey: String(apiKey).trim(),
-    model: String(model).trim(),
+    provider: nextProvider === 'deepseek' ? 'deepseek' : 'openai',
+    apiKey: String(nextApiKey).trim(),
+    model: String(nextModel).trim(),
   });
 
   res.json(
@@ -79,9 +86,88 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
+app.get('/api/v1/students', (_req, res) => {
+  res.json(ok({ students: loadStudents() }));
+});
+
 app.post('/api/v1/students', (req, res) => {
-  const student = store.createStudent(req.body ?? {});
-  res.json(ok({ studentId: student.id, student }));
+  const input = req.body ?? {};
+  const id = randomUUID();
+  const ts = new Date().toISOString();
+  const persisted: PersistedStudent = {
+    id,
+    name: String(input.name || defaultStudentMemory.name),
+    region: String(input.region || defaultStudentMemory.region),
+    city: String(input.city || defaultStudentMemory.city),
+    grade: String(input.grade || defaultStudentMemory.gradeStage),
+    gradeStage: String(input.gradeStage || defaultStudentMemory.gradeStage),
+    examGoal: String(input.examGoal || defaultStudentMemory.examGoal),
+    englishLevel: (input.englishLevel || defaultStudentMemory.englishLevel) as PersistedStudent['englishLevel'],
+    targetScore: Number.isFinite(Number(input.targetScore)) ? Number(input.targetScore) : defaultStudentMemory.targetScore,
+    dailyStudyMinutes: Number.isFinite(Number(input.dailyStudyMinutes))
+      ? Number(input.dailyStudyMinutes)
+      : defaultStudentMemory.dailyStudyMinutes,
+    textbookVersion: String(input.textbookVersion || defaultStudentMemory.textbookVersion),
+    createdAt: ts,
+  };
+  upsertStudent(persisted);
+  store.loadStudent({
+    id: persisted.id,
+    name: persisted.name,
+    grade: persisted.grade,
+    region: persisted.region,
+    textbookVersion: persisted.textbookVersion,
+    englishLevel: persisted.englishLevel,
+    targetScore: persisted.targetScore,
+    dailyStudyMinutes: persisted.dailyStudyMinutes,
+    createdAt: persisted.createdAt,
+    updatedAt: ts,
+  });
+  res.json(ok({ studentId: id, student: persisted }));
+});
+
+app.put('/api/v1/students/:studentId', (req, res) => {
+  const id = req.params.studentId;
+  const existing = loadStudents().find((s) => s.id === id);
+  if (!existing) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const input = req.body ?? {};
+  const updated: PersistedStudent = {
+    ...existing,
+    name: input.name !== undefined ? String(input.name) : existing.name,
+    englishLevel: input.englishLevel !== undefined ? (input.englishLevel as PersistedStudent['englishLevel']) : existing.englishLevel,
+    targetScore:
+      input.targetScore !== undefined && Number.isFinite(Number(input.targetScore))
+        ? Number(input.targetScore)
+        : existing.targetScore,
+    dailyStudyMinutes:
+      input.dailyStudyMinutes !== undefined && Number.isFinite(Number(input.dailyStudyMinutes))
+        ? Number(input.dailyStudyMinutes)
+        : existing.dailyStudyMinutes,
+  };
+  upsertStudent(updated);
+  store.loadStudent({
+    id: updated.id,
+    name: updated.name,
+    grade: updated.grade,
+    region: updated.region,
+    textbookVersion: updated.textbookVersion,
+    englishLevel: updated.englishLevel,
+    targetScore: updated.targetScore,
+    dailyStudyMinutes: updated.dailyStudyMinutes,
+    createdAt: updated.createdAt,
+    updatedAt: updated.createdAt,
+  });
+  res.json(ok({ studentId: id, student: updated }));
+});
+
+app.delete('/api/v1/students/:studentId', (req, res) => {
+  const id = req.params.studentId;
+  deleteStudent(id);
+  store.removeStudent(id);
+  res.json(ok({ deleted: true }));
 });
 
 app.get('/api/v1/students/:studentId', (req, res) => {
@@ -366,6 +452,21 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
     }),
   );
 });
+
+for (const persisted of loadStudents()) {
+  store.loadStudent({
+    id: persisted.id,
+    name: persisted.name,
+    grade: persisted.grade,
+    region: persisted.region,
+    textbookVersion: persisted.textbookVersion,
+    englishLevel: persisted.englishLevel,
+    targetScore: persisted.targetScore,
+    dailyStudyMinutes: persisted.dailyStudyMinutes,
+    createdAt: persisted.createdAt,
+    updatedAt: persisted.createdAt,
+  });
+}
 
 app.listen(port, () => {
   console.log(`junior3-agent demo server running at http://localhost:${port}`);
