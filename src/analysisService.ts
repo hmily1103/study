@@ -21,12 +21,7 @@ interface LlmAnalysisPayload {
   knowledgePoints?: unknown;
   difficulty?: unknown;
   likelyStuckPoints?: unknown;
-  explanationContent?: {
-    guidedQuestions?: unknown;
-    hints?: unknown;
-    fullSolutionSteps?: unknown;
-    finalAnswer?: unknown;
-  };
+  explanationContent?: unknown;
 }
 
 type Provider = 'openai' | 'deepseek';
@@ -56,9 +51,19 @@ export function getAnalysisRuntimeStatus() {
   };
 }
 
-function normalizeStringList(value: unknown, fallback: string[] = []): string[] {
-  if (!Array.isArray(value)) return fallback;
-  return value.map((item) => String(item).trim()).filter(Boolean);
+function toStrArray(value: unknown, fallback: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof value === 'string') {
+    const s = value.trim();
+    if (!s) return fallback;
+    if (s.includes('\n')) {
+      return s.split('\n').map((line) => line.trim()).filter(Boolean);
+    }
+    return [s];
+  }
+  return fallback;
 }
 
 function normalizeDifficulty(value: unknown): DifficultyLevel {
@@ -67,16 +72,30 @@ function normalizeDifficulty(value: unknown): DifficultyLevel {
 }
 
 function normalizeAnalysisResult(payload: LlmAnalysisPayload): AnalysisResult {
+  // DeepSeek 偶尔把整个讲解作为字符串返回，这里兜底成一个对象
+  let ec: Record<string, unknown> = {};
+  if (payload.explanationContent && typeof payload.explanationContent === 'object') {
+    ec = payload.explanationContent as Record<string, unknown>;
+  } else if (typeof payload.explanationContent === 'string' && payload.explanationContent.trim()) {
+    ec = { finalAnswer: payload.explanationContent };
+  }
+
+  const finalAnswerRaw = ec.finalAnswer;
+  const finalAnswer =
+    typeof finalAnswerRaw === 'string' && finalAnswerRaw.trim()
+      ? finalAnswerRaw.trim()
+      : toStrArray(finalAnswerRaw, ['先判断考点，再根据题目上下文完成作答。']).join('');
+
   return {
     questionType: String(payload.questionType ?? '基础语法题'),
-    knowledgePoints: normalizeStringList(payload.knowledgePoints, ['基础语法']),
+    knowledgePoints: toStrArray(payload.knowledgePoints, ['基础语法']),
     difficulty: normalizeDifficulty(payload.difficulty),
-    likelyStuckPoints: normalizeStringList(payload.likelyStuckPoints, ['暂未识别到明显卡点']),
+    likelyStuckPoints: toStrArray(payload.likelyStuckPoints, ['暂未识别到明显卡点']),
     explanationContent: {
-      guidedQuestions: normalizeStringList(payload.explanationContent?.guidedQuestions, ['先判断这道题主要在考什么。']),
-      hints: normalizeStringList(payload.explanationContent?.hints, ['先抓题干关键词，再判断考点。']),
-      fullSolutionSteps: normalizeStringList(payload.explanationContent?.fullSolutionSteps, ['先读题', '找关键词', '判断考点', '验证选项']),
-      finalAnswer: String(payload.explanationContent?.finalAnswer ?? '先判断考点，再根据题目上下文完成作答。'),
+      guidedQuestions: toStrArray(ec.guidedQuestions, ['先判断这道题主要在考什么。']),
+      hints: toStrArray(ec.hints, ['先抓题干关键词，再判断考点。']),
+      fullSolutionSteps: toStrArray(ec.fullSolutionSteps, ['先读题', '找关键词', '判断考点', '验证选项']),
+      finalAnswer,
     },
   };
 }
@@ -150,31 +169,92 @@ function buildRequestBody(model: string, prompt: string) {
   };
 }
 
-async function requestAnalysis(provider: Provider, apiKey: string, model: string, prompt: string): Promise<AnalysisResult> {
-  const url =
-    provider === 'deepseek'
-      ? 'https://api.deepseek.com/v1/responses'
-      : 'https://api.openai.com/v1/responses';
-
+async function requestOpenAiResponses(apiKey: string, model: string, questionText: string, studentComment?: string): Promise<AnalysisResult> {
+  const url = 'https://api.openai.com/v1/responses';
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify(buildRequestBody(model, prompt)),
+    body: JSON.stringify(buildRequestBody(model, buildPrompt(questionText, studentComment))),
   });
 
   if (!response.ok) {
-    throw new Error(`${provider} request failed: ${response.status}`);
+    throw new Error(`openai request failed: ${response.status}`);
   }
 
   const payload = (await response.json()) as { output_text?: string };
   if (!payload.output_text) {
-    throw new Error(`${provider} response did not include output_text`);
+    throw new Error('openai response did not include output_text');
   }
 
   return normalizeAnalysisResult(JSON.parse(payload.output_text) as LlmAnalysisPayload);
+}
+
+async function requestDeepSeekChat(apiKey: string, model: string, questionText: string, studentComment?: string): Promise<AnalysisResult> {
+  const url = 'https://api.deepseek.com/v1/chat/completions';
+  const systemText =
+    '你是一个中文初中英语教辅分析助手。只返回合法 JSON，不要任何 Markdown 或多余文字。\n' +
+    'JSON 结构必须如下，所有数组字段都要给出具体内容，不要为空：\n' +
+    '{\n' +
+    '  "questionType": "题型，如 阅读理解/单项选择/完形填空",\n' +
+    '  "knowledgePoints": ["知识点1","知识点2"],\n' +
+    '  "difficulty": "basic 或 medium 或 advanced",\n' +
+    '  "likelyStuckPoints": ["学生可能卡住的地方1","地方2"],\n' +
+    '  "explanationContent": {\n' +
+    '    "guidedQuestions": ["引导学生思考的具体问题1","问题2","问题3"],\n' +
+    '    "hints": ["提示1","提示2"],\n' +
+    '    "fullSolutionSteps": ["解题步骤1","步骤2","步骤3"],\n' +
+    '    "finalAnswer": "针对该题的、具体的讲解与答案说明"\n' +
+    '  }\n' +
+    '}\n' +
+    '请结合题目和学生补充给出有针对性的内容；finalAnswer 要直接讲清楚这道题的答案和理由，不要说空话。\n' +
+    '注意：knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是 JSON 数组（用方括号），不要写成字符串。';
+
+  const callOnce = async (): Promise<LlmAnalysisPayload> => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: systemText },
+          { role: 'user', content: buildPrompt(questionText, studentComment) },
+        ],
+        response_format: { type: 'json_object' },
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`deepseek request failed: ${response.status}`);
+    }
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = payload.choices?.[0]?.message?.content;
+    if (!text) {
+      throw new Error('deepseek response did not include content');
+    }
+    return JSON.parse(text) as LlmAnalysisPayload;
+  };
+
+  let payload = await callOnce();
+  // DeepSeek 的 json_object 偶发漏填 explanationContent，重试一次兜底
+  const ec = payload.explanationContent && typeof payload.explanationContent === 'object' ? payload.explanationContent : {};
+  const ecFilled =
+    Array.isArray((ec as Record<string, unknown>).guidedQuestions) &&
+    (ec as Record<string, unknown>).guidedQuestions.length > 0 &&
+    typeof (ec as Record<string, unknown>).finalAnswer === 'string' &&
+    String((ec as Record<string, unknown>).finalAnswer).trim().length > 0;
+  if (!ecFilled) {
+    payload = await callOnce();
+  }
+
+  return normalizeAnalysisResult(payload);
 }
 
 export async function analyzeQuestion(questionText: string, studentComment?: string): Promise<AnalysisResult> {
@@ -182,7 +262,10 @@ export async function analyzeQuestion(questionText: string, studentComment?: str
 
   try {
     if (config.provider && config.apiKey && config.model) {
-      return await requestAnalysis(config.provider, config.apiKey, config.model, buildPrompt(questionText, studentComment));
+      if (config.provider === 'deepseek') {
+        return await requestDeepSeekChat(config.apiKey, config.model, questionText, studentComment);
+      }
+      return await requestOpenAiResponses(config.apiKey, config.model, questionText, studentComment);
     }
     throw new Error('LLM runtime config is missing');
   } catch (error) {

@@ -25,17 +25,37 @@
           radial-gradient(circle at top left, #ffe8d6 0, transparent 22%),
           linear-gradient(180deg, #fffaf2 0%, var(--bg) 100%);
       }
-      .page { max-width: 1180px; margin: 0 auto; padding: 28px 18px 40px; }
-      .hero {
-        padding: 28px;
-        border-radius: 24px;
+      .page { max-width: 1180px; margin: 0 auto; padding: 24px 18px 40px; }
+
+      /* 顶部导航 */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px 22px;
+        border-radius: 20px;
         background: linear-gradient(135deg, #8f431d 0%, #d07a3a 100%);
         color: #fff;
-        box-shadow: 0 16px 40px rgba(128, 68, 32, 0.2);
+        box-shadow: 0 12px 30px rgba(128, 68, 32, 0.2);
+        flex-wrap: wrap;
       }
-      .hero h1 { margin: 0 0 10px; font-size: 30px; }
-      .hero p { margin: 0; line-height: 1.6; max-width: 780px; }
-      .layout { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; margin-top: 18px; }
+      .topbar .brand { font-size: 22px; font-weight: 700; }
+      .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+      .nav button {
+        background: rgba(255, 255, 255, 0.16);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        padding: 9px 16px;
+        border-radius: 999px;
+        font-weight: 600;
+      }
+      .nav button.active { background: #fff; color: var(--brand); border-color: #fff; }
+
+      .subhead { margin: 14px 0 4px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+      .layout { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; margin-top: 14px; }
+      .single { max-width: 720px; margin-top: 16px; }
       .panel {
         background: var(--panel);
         border: 1px solid var(--line);
@@ -68,6 +88,13 @@
         background: var(--brand);
       }
       button.secondary { color: var(--brand); background: var(--brand-soft); }
+      button.link {
+        background: none;
+        color: var(--brand);
+        padding: 0;
+        text-decoration: underline;
+        font-weight: 600;
+      }
       button.option-btn {
         text-align: left;
         width: 100%;
@@ -92,11 +119,26 @@
         color: var(--success);
         font-size: 14px;
       }
-      .status.info {
-        display: block;
-        background: #eef4ff;
-        color: #315ea8;
+      .status.info { display: block; background: #eef4ff; color: #315ea8; }
+
+      /* 大模型状态徽标 */
+      .llm-badge {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-radius: 14px;
+        font-size: 14px;
+        flex-wrap: wrap;
       }
+      .llm-badge.on { background: #edf8f1; color: var(--success); border: 1px solid #bfe4d3; }
+      .llm-badge.off { background: #fff3e9; color: #99551f; border: 1px solid #f0d5bd; }
+      .llm-badge .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+      .llm-badge.on .dot { background: var(--success); }
+      .llm-badge.off .dot { background: #d38b3f; }
+      .llm-badge b { font-weight: 700; }
+
       .tag {
         display: inline-flex;
         padding: 4px 10px;
@@ -139,6 +181,8 @@
         max-height: 420px;
         overflow: auto;
       }
+      .view { display: none; }
+      .view.active { display: block; }
       @media (max-width: 900px) {
         .layout, .grid-2 { grid-template-columns: 1fr; }
       }
@@ -146,38 +190,99 @@
   </head>
   <body>
     <div class="page">
-      <section class="hero">
-        <h1>英语陪跑 Agent</h1>
-        <p>这版已经不再只是演示策略，而是能直接做题、即时判分、给出讲解，并在一轮练习后更新策略画像。你可以把它当成一个可用的英语练习页原型。</p>
-        <div id="runtimeStatus" class="status info" style="margin-top: 14px;">正在检查当前分析模式...</div>
-      </section>
+      <header class="topbar">
+        <div class="brand">英语陪跑 Agent</div>
+        <nav class="nav">
+          <button data-view="main" class="active">陪练主页</button>
+          <button data-view="student">学生信息</button>
+          <button data-view="llm">大模型配置</button>
+        </nav>
+      </header>
 
-      <div class="layout">
-        <section class="panel stack">
-          <div>
-            <h2>0. 大模型配置</h2>
-            <div class="grid-2">
-              <label>提供商
-                <select id="llmProvider">
-                  <option value="openai">OpenAI</option>
-                  <option value="deepseek">DeepSeek</option>
+      <!-- ============ 视图一：陪练主页 ============ -->
+      <section id="view-main" class="view active">
+        <p class="subhead">在这里选好学生、贴题、分析讲解、生成练习并更新策略画像。学生和大模型的配置分别在顶部对应的独立页面里管理。</p>
+
+        <div class="layout">
+          <section class="panel stack">
+            <div>
+              <h2>大模型状态</h2>
+              <div id="llmBadge" class="llm-badge off">
+                <span><span class="dot"></span>正在检查当前分析模式...</span>
+                <button class="link" data-jump="llm">前往配置</button>
+              </div>
+            </div>
+
+            <div>
+              <h2>当前学生</h2>
+              <label>选择要陪练的学生
+                <select id="activeStudentSelect">
+                  <option value="">（暂无学生，请先到「学生信息」页新建）</option>
                 </select>
               </label>
-              <label>模型名<input id="openaiModel" placeholder="例如 gpt-5 / deepseek-chat" /></label>
+              <div class="small" style="margin-top:8px;">
+                需要新增或修改学生？
+                <button class="link" data-jump="student">前往学生信息页</button>
+              </div>
+              <div id="activeStudentInfo" class="small" style="margin-top:8px;"></div>
             </div>
-            <div class="grid-2">
-              <label>API Key<input id="openaiApiKey" type="password" placeholder="已记住则留空，修改时再填" /></label>
-              <div class="small" id="llmConfigHint" style="align-self:end;">配置会保存在当前项目本地，仅供这个本地服务使用。</div>
-            </div>
-            <div class="small" style="margin-top:8px;">已记住配置：修改提供商或模型后直接点“保存”即可，无需重填 API Key。</div>
-            <div class="button-row" style="margin-top: 12px;">
-              <button id="saveLlmConfigBtn">保存大模型配置</button>
-              <button id="clearLlmConfigBtn" class="secondary">清除大模型配置</button>
-            </div>
-          </div>
 
+            <div>
+              <h2>输入题目或薄弱点</h2>
+              <label>题目内容
+                <textarea id="questionText">I ___ to school yesterday. A. go B. goes C. went D. going</textarea>
+              </label>
+              <label>学生补充
+                <input id="studentComment" value="我总是分不清一般过去时" />
+              </label>
+              <div class="button-row" style="margin-top:12px;">
+                <button id="analyzeBtn">分析并讲解</button>
+                <button id="hintBtn" class="secondary">记录：先看提示</button>
+                <button id="fullSolutionBtn" class="secondary">记录：直接看完整解析</button>
+              </div>
+            </div>
+
+            <div id="analysisPanel" class="card" style="display:none;"></div>
+            <div id="practicePanel" class="card" style="display:none;"></div>
+          </section>
+
+          <section class="panel stack">
+            <div>
+              <h2>当前状态</h2>
+              <div id="statePanel" class="card"><div class="small">先在「学生信息」页创建学生，再回到这里开始陪练。</div></div>
+            </div>
+
+            <div>
+              <h2>练习结果</h2>
+              <div id="practiceSummaryPanel" class="card"><div class="small">生成练习题后，这里会显示你的答题结果。</div></div>
+            </div>
+
+            <div>
+              <h2>策略画像</h2>
+              <div id="strategyPanel" class="card"><div class="small">完成一轮练习后，这里会显示 Agent 如何调整下一次讲解方式。</div></div>
+              <div class="hint-box">
+                <strong>难度承受分是什么意思？</strong><br />
+                它表示系统判断你现在是否适合练更难一点的题。分数越高，说明当前这类题更稳，下一轮更可能从中等难度开始；分数越低，系统就会更保守，先从基础题开始。
+              </div>
+              <div class="button-row" style="margin-top: 12px;">
+                <button id="evaluateStrategyBtn">更新策略画像</button>
+              </div>
+            </div>
+
+            <div>
+              <h2>接口日志</h2>
+              <div id="log" class="log"></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ============ 视图二：学生信息模块 ============ -->
+      <section id="view-student" class="view">
+        <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。保存后会本地持久化，主页只需从下拉里选人即可。默认面向辽宁中考英语。</p>
+        <section class="panel stack single">
           <div>
-            <h2>1. 学生信息（默认面向辽宁中考英语）</h2>
+            <h2>学生档案</h2>
             <label>已保存的学生（点一下即可切换，无需重复填写）
               <select id="studentSelect">
                 <option value="">＋ 新建学生</option>
@@ -201,58 +306,44 @@
             <div class="button-row" style="margin-top: 12px;">
               <button id="saveStudentBtn">保存并选择该学生</button>
               <button id="deleteStudentBtn" class="secondary">删除选中学生</button>
+              <button class="link" data-jump="main">保存后去陪练 →</button>
             </div>
             <div id="studentStatus" class="status" style="display:none; margin-top:12px;"></div>
           </div>
-
-          <div>
-            <h2>2. 输入题目或薄弱点</h2>
-            <label>题目内容
-              <textarea id="questionText">I ___ to school yesterday. A. go B. goes C. went D. going</textarea>
-            </label>
-            <label>学生补充
-              <input id="studentComment" value="我总是分不清一般过去时" />
-            </label>
-            <div class="button-row" style="margin-top:12px;">
-              <button id="analyzeBtn">分析并讲解</button>
-              <button id="hintBtn" class="secondary">记录：先看提示</button>
-              <button id="fullSolutionBtn" class="secondary">记录：直接看完整解析</button>
-            </div>
-          </div>
-
-          <div id="analysisPanel" class="card" style="display:none;"></div>
-          <div id="practicePanel" class="card" style="display:none;"></div>
         </section>
+      </section>
 
-        <section class="panel stack">
+      <!-- ============ 视图三：大模型配置模块 ============ -->
+      <section id="view-llm" class="view">
+        <p class="subhead">在这里配置分析用的大模型。配置只保存在当前项目本地，仅供这个本地服务使用。配置好后，主页会显示是否已启用及使用的模型。</p>
+        <section class="panel stack single">
           <div>
-            <h2>当前状态</h2>
-            <div id="statePanel" class="card"><div class="small">先创建学生，再开始一轮英语陪练。</div></div>
-          </div>
-
-          <div>
-            <h2>练习结果</h2>
-            <div id="practiceSummaryPanel" class="card"><div class="small">生成练习题后，这里会显示你的答题结果。</div></div>
-          </div>
-
-          <div>
-            <h2>策略画像</h2>
-            <div id="strategyPanel" class="card"><div class="small">完成一轮练习后，这里会显示 Agent 如何调整下一次讲解方式。</div></div>
-            <div class="hint-box">
-              <strong>难度承受分是什么意思？</strong><br />
-              它表示系统判断你现在是否适合练更难一点的题。分数越高，说明当前这类题更稳，下一轮更可能从中等难度开始；分数越低，系统就会更保守，先从基础题开始。
+            <h2>大模型配置</h2>
+            <div id="llmStatusInline" class="status info" style="margin-bottom:14px;">正在检查当前分析模式...</div>
+            <div class="grid-2">
+              <label>提供商
+                <select id="llmProvider">
+                  <option value="openai">OpenAI</option>
+                  <option value="deepseek">DeepSeek</option>
+                </select>
+              </label>
+              <label>模型名<input id="openaiModel" placeholder="例如 gpt-5 / deepseek-chat" /></label>
             </div>
+            <div class="grid-2">
+              <label>API Key<input id="openaiApiKey" type="password" placeholder="已记住则留空，修改时再填" /></label>
+              <div class="small" id="llmConfigHint" style="align-self:end;">配置会保存在当前项目本地，仅供这个本地服务使用。</div>
+            </div>
+            <div class="small" style="margin-top:8px;">已记住配置：修改提供商或模型后直接点“保存”即可，无需重填 API Key。</div>
             <div class="button-row" style="margin-top: 12px;">
-              <button id="evaluateStrategyBtn">更新策略画像</button>
+              <button id="saveLlmConfigBtn">保存大模型配置</button>
+              <button id="clearLlmConfigBtn" class="secondary">清除大模型配置</button>
+            </div>
+            <div class="hint-box">
+              没有配置大模型时，系统会自动使用内置的规则 Mock 分析（只能识别有限的几种题型）。配置真实大模型后，才能对任意题目做智能分析。
             </div>
           </div>
-
-          <div>
-            <h2>接口日志</h2>
-            <div id="log" class="log"></div>
-          </div>
         </section>
-      </div>
+      </section>
     </div>
 
     <script>
@@ -269,6 +360,24 @@
 
       const $ = (id) => document.getElementById(id);
 
+      /* ---------- 视图切换 ---------- */
+      function showView(name) {
+        document.querySelectorAll('.view').forEach((el) => el.classList.remove('active'));
+        const target = $(`view-${name}`);
+        if (target) target.classList.add('active');
+        document.querySelectorAll('.nav button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.view === name);
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      document.querySelectorAll('.nav button').forEach((btn) => {
+        btn.addEventListener('click', () => showView(btn.dataset.view));
+      });
+      document.querySelectorAll('[data-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => showView(btn.dataset.jump));
+      });
+
       function appendLog(title, data) {
         $('log').textContent = `[${new Date().toLocaleTimeString()}] ${title}\n${JSON.stringify(data, null, 2)}\n\n` + $('log').textContent;
       }
@@ -279,23 +388,51 @@
         el.textContent = message;
       }
 
+      /* ---------- 大模型状态展示 ---------- */
       function renderRuntimeStatus() {
-        const el = $('runtimeStatus');
+        const badge = $('llmBadge');
+        const inline = $('llmStatusInline');
         if (!state.runtimeStatus) {
-          el.textContent = '正在检查当前分析模式...';
+          if (badge) badge.innerHTML = '<span><span class="dot"></span>正在检查当前分析模式...</span><button class="link" data-jump="llm">前往配置</button>';
+          if (inline) inline.textContent = '正在检查当前分析模式...';
+          bindJumpButtons();
           return;
         }
 
         const analysis = state.runtimeStatus.analysis || {};
-        const studentMemory = state.runtimeStatus.studentMemory || {};
-        if (analysis.openaiConfigured) {
-          el.textContent = `当前分析模式：${analysis.provider || analysis.preferredProvider} 优先${analysis.model ? `（模型：${analysis.model}）` : ''}；失败时自动回退到 Mock。当前长期画像：${studentMemory.region || '未设置'} / ${studentMemory.gradeStage || '未设置'} / ${studentMemory.examGoal || '未设置'}。`;
-          $('llmConfigHint').textContent = `当前已配置：${analysis.provider || 'provider'} / ${analysis.model || '未显示模型'}${analysis.apiKeyMasked ? ` / Key：${analysis.apiKeyMasked}` : ''}`;
-          return;
-        }
+        const memory = state.runtimeStatus.studentMemory || {};
+        const memoryLine = `长期画像：${memory.region || '未设置'} / ${memory.gradeStage || '未设置'} / ${memory.examGoal || '未设置'}`;
 
-        el.textContent = `当前分析模式：Mock 分析（尚未配置大模型）。当前长期画像：${studentMemory.region || '未设置'} / ${studentMemory.gradeStage || '未设置'} / ${studentMemory.examGoal || '未设置'}。`;
-        $('llmConfigHint').textContent = '当前未配置大模型，保存后会立即用于题目分析。';
+        if (analysis.openaiConfigured) {
+          const providerLabel = (analysis.provider || analysis.preferredProvider || '').toUpperCase();
+          const modelLabel = analysis.model || '未显示模型';
+          if (badge) {
+            badge.className = 'llm-badge on';
+            badge.innerHTML = `<span><span class="dot"></span>大模型：<b>已启用</b> · ${providerLabel} · 模型 <b>${modelLabel}</b></span><button class="link" data-jump="llm">修改配置</button>`;
+          }
+          if (inline) {
+            inline.className = 'status';
+            inline.textContent = `当前分析模式：${providerLabel} 优先（模型：${modelLabel}${analysis.apiKeyMasked ? `，Key：${analysis.apiKeyMasked}` : ''}）；失败时自动回退到 Mock。${memoryLine}。`;
+          }
+          if ($('llmConfigHint')) $('llmConfigHint').textContent = `当前已配置：${analysis.provider || 'provider'} / ${analysis.model || '未显示模型'}${analysis.apiKeyMasked ? ` / Key：${analysis.apiKeyMasked}` : ''}`;
+        } else {
+          if (badge) {
+            badge.className = 'llm-badge off';
+            badge.innerHTML = `<span><span class="dot"></span>大模型：<b>未启用</b> · 当前使用规则 Mock 分析</span><button class="link" data-jump="llm">前往配置</button>`;
+          }
+          if (inline) {
+            inline.className = 'status info';
+            inline.textContent = `当前分析模式：Mock 分析（尚未配置大模型）。${memoryLine}。`;
+          }
+          if ($('llmConfigHint')) $('llmConfigHint').textContent = '当前未配置大模型，保存后会立即用于题目分析。';
+        }
+        bindJumpButtons();
+      }
+
+      function bindJumpButtons() {
+        document.querySelectorAll('[data-jump]').forEach((btn) => {
+          btn.onclick = () => showView(btn.dataset.jump);
+        });
       }
 
       function applyStudentMemoryDefaults() {
@@ -441,15 +578,37 @@
         applyStudentMemoryDefaults();
         if (state.runtimeStatus?.analysis?.provider) $('llmProvider').value = state.runtimeStatus.analysis.provider;
         if (state.runtimeStatus?.analysis?.model) $('openaiModel').value = state.runtimeStatus.analysis.model;
+        else if (!$('openaiModel').value.trim()) {
+          $('openaiModel').value = $('llmProvider').value === 'deepseek' ? 'deepseek-chat' : 'gpt-4o-mini';
+        }
         renderRuntimeStatus();
       }
 
       async function saveRuntimeConfig() {
         try {
+          const provider = $('llmProvider').value;
+          const apiKey = $('openaiApiKey').value.trim();
+          const model = $('openaiModel').value.trim();
+
+          if (!provider) {
+            alert('请先选择大模型提供商（OpenAI 或 DeepSeek）。');
+            return;
+          }
+          if (!model) {
+            alert('请填写“模型名”。\nDeepSeek 一般填 deepseek-chat；OpenAI 一般填 gpt-4o-mini 或 gpt-4o。');
+            $('openaiModel').focus();
+            return;
+          }
+          if (!apiKey && !state.runtimeStatus?.analysis?.provider) {
+            alert('请填写 API Key。配置只保存在当前项目本地，不会上传。');
+            $('openaiApiKey').focus();
+            return;
+          }
+
           const data = await api('/api/v1/runtime-config', 'POST', {
-            provider: $('llmProvider').value,
-            apiKey: $('openaiApiKey').value,
-            model: $('openaiModel').value,
+            provider,
+            apiKey,
+            model,
           });
           state.runtimeStatus = {
             ...(state.runtimeStatus || {}),
@@ -457,7 +616,7 @@
           };
           $('openaiApiKey').value = '';
           renderRuntimeStatus();
-          setStatus('大模型配置已保存，后续分析会优先走你选择的提供商。');
+          alert('大模型配置已保存，后续分析会优先走你选择的提供商。');
         } catch (error) {
           alert(error.message);
         }
@@ -474,7 +633,7 @@
           $('openaiModel').value = '';
           $('llmProvider').value = 'openai';
           renderRuntimeStatus();
-          setStatus('大模型配置已清除，当前已回到 Mock 分析。');
+          alert('大模型配置已清除，当前已回到 Mock 分析。');
         } catch (error) {
           alert(error.message);
         }
@@ -516,7 +675,6 @@
           renderState();
           renderPracticeSummary();
           renderPracticeQuestions();
-          setStatus(data.isCorrect ? '已记录：这题答对了' : '已记录：这题答错了');
         } catch (error) {
           alert(error.message);
         }
@@ -524,18 +682,55 @@
 
       async function ensureStudentExists() {
         if (state.studentId) return state.studentId;
-        const data = await api('/api/v1/students', 'POST', {
-          name: $('studentName').value,
-          targetScore: Number($('targetScore').value),
-          dailyStudyMinutes: Number($('dailyStudyMinutes').value),
-          englishLevel: $('englishLevel').value,
-        });
-        state.studentId = data.studentId;
-        await loadStudentList();
-        if (state.studentId) $('studentSelect').value = state.studentId;
-        renderState();
-        return state.studentId;
+        throw new Error('请先在「学生信息」页创建并选择一个学生');
       }
+
+      /* ---------- 主页学生下拉 ---------- */
+      function renderActiveStudentInfo() {
+        const el = $('activeStudentInfo');
+        if (!el) return;
+        const s = state.studentList.find((x) => x.id === state.studentId);
+        if (!s) {
+          el.textContent = '';
+          return;
+        }
+        el.innerHTML = `当前：<strong>${s.name}</strong>（${s.region}·${s.gradeStage}） · 目标 ${s.targetScore} 分 · 每日 ${s.dailyStudyMinutes} 分钟 · 水平 ${s.englishLevel}`;
+      }
+
+      function rebuildActiveSelect() {
+        const sel = $('activeStudentSelect');
+        if (!sel) return;
+        if (!state.studentList.length) {
+          sel.innerHTML = '<option value="">（暂无学生，请先到「学生信息」页新建）</option>';
+          sel.value = '';
+          return;
+        }
+        sel.innerHTML = state.studentList
+          .map((s) => `<option value="${s.id}">${s.name}（${s.region}·${s.gradeStage}）</option>`)
+          .join('');
+        if (state.studentId && state.studentList.some((s) => s.id === state.studentId)) {
+          sel.value = state.studentId;
+        } else {
+          state.studentId = state.studentList[state.studentList.length - 1].id;
+          sel.value = state.studentId;
+        }
+      }
+
+      $('activeStudentSelect')?.addEventListener('change', () => {
+        const id = $('activeStudentSelect').value;
+        state.studentId = id;
+        // 切换学生时重置本轮会话状态
+        state.sessionId = '';
+        state.analysisId = '';
+        state.practiceQuestions = [];
+        state.answeredQuestionIds = new Set();
+        state.latestResults = {};
+        $('analysisPanel').style.display = 'none';
+        $('practicePanel').style.display = 'none';
+        renderState();
+        renderPracticeSummary();
+        renderActiveStudentInfo();
+      });
 
       async function loadStudentList() {
         try {
@@ -544,6 +739,8 @@
         } catch (error) {
           state.studentList = [];
         }
+
+        // 学生信息页的下拉
         const sel = $('studentSelect');
         const keepId = state.studentId;
         sel.innerHTML =
@@ -562,6 +759,10 @@
         } else {
           sel.value = '';
         }
+
+        // 主页的活动学生下拉
+        rebuildActiveSelect();
+        renderActiveStudentInfo();
       }
 
       function applyStudentToForm(s) {
@@ -649,6 +850,10 @@
 
       $('analyzeBtn').addEventListener('click', async () => {
         try {
+          if (!state.studentId) {
+            alert('请先在主页「当前学生」里选择一个学生（没有的话到「学生信息」页新建）');
+            return;
+          }
           await ensureSessionExists();
           const data = await api('/api/v1/question-analyses', 'POST', {
             studentId: state.studentId,
@@ -677,7 +882,7 @@
             analysisId: state.analysisId,
             eventType: 'clicked_hint',
           });
-          setStatus('已记录：学生先看了提示');
+          alert('已记录：学生先看了提示');
         } catch (error) {
           alert(error.message);
         }
@@ -692,7 +897,7 @@
             analysisId: state.analysisId,
             eventType: 'clicked_full_solution',
           });
-          setStatus('已记录：学生直接看了完整解析');
+          alert('已记录：学生直接看了完整解析');
         } catch (error) {
           alert(error.message);
         }
@@ -707,7 +912,7 @@
             analysisId: state.analysisId,
           });
           renderStrategy(data);
-          setStatus('策略画像已更新，可以开始下一轮练习。');
+          alert('策略画像已更新，可以开始下一轮练习。');
         } catch (error) {
           alert(error.message);
         }
@@ -715,6 +920,12 @@
 
       $('saveLlmConfigBtn').addEventListener('click', saveRuntimeConfig);
       $('clearLlmConfigBtn').addEventListener('click', clearRuntimeConfig);
+      $('llmProvider').addEventListener('change', () => {
+        const modelInput = $('openaiModel');
+        if (!modelInput.value.trim()) {
+          modelInput.value = $('llmProvider').value === 'deepseek' ? 'deepseek-chat' : 'gpt-4o-mini';
+        }
+      });
 
       renderState();
       renderRuntimeStatus();
