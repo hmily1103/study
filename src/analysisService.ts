@@ -273,3 +273,129 @@ export async function analyzeQuestion(questionText: string, studentComment?: str
     return analyzeQuestionMock(questionText, studentComment);
   }
 }
+
+export interface ExtractedOption {
+  label: string;
+  text: string;
+}
+
+export interface ExtractedItem {
+  stem: string;
+  options: ExtractedOption[];
+  correctOption: string;
+  explanation: string;
+}
+
+export interface ExtractedQuestion {
+  title: string;
+  questionType: string;
+  difficulty: DifficultyLevel;
+  knowledgePoints: string[];
+  passage: string;
+  items: ExtractedItem[];
+}
+
+function normalizeExtractedOption(raw: unknown): ExtractedOption {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+  if (m) return { label: m[1].toUpperCase(), text: m[2].trim() };
+  return { label: '', text: s };
+}
+
+function normalizeExtractedItem(raw: unknown): ExtractedItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const stem = String(r.stem ?? '').trim();
+  if (!stem) return null;
+  const rawOptions = Array.isArray(r.options) ? r.options : [];
+  const options: ExtractedOption[] = rawOptions.map((o) => {
+    if (typeof o === 'string') return normalizeExtractedOption(o);
+    const ro = o as Record<string, unknown>;
+    return { label: String(ro.label ?? '').toUpperCase(), text: String(ro.text ?? '').trim() };
+  });
+  return {
+    stem,
+    options,
+    correctOption: String(r.correctOption ?? '').trim().toUpperCase(),
+    explanation: String(r.explanation ?? '').trim(),
+  };
+}
+
+function normalizeExtracted(payload: Record<string, unknown>): ExtractedQuestion {
+  const rawItems = Array.isArray(payload.items) ? (payload.items as unknown[]) : [];
+  const items = rawItems
+    .map(normalizeExtractedItem)
+    .filter((item): item is ExtractedItem => item !== null);
+  return {
+    title: String(payload.title ?? '').trim(),
+    questionType: String(payload.questionType ?? '单项选择').trim(),
+    difficulty: normalizeDifficulty(payload.difficulty),
+    knowledgePoints: toStrArray(payload.knowledgePoints, []),
+    passage: String(payload.passage ?? '').trim(),
+    items,
+  };
+}
+
+async function requestExtract(provider: string, apiKey: string, model: string, rawText: string): Promise<ExtractedQuestion> {
+  const url =
+    provider === 'deepseek'
+      ? 'https://api.deepseek.com/v1/chat/completions'
+      : 'https://api.openai.com/v1/chat/completions';
+  const systemText =
+    '你是中考英语题库结构化助手。用户会贴入一道或一组英语题（可能是单项选择、完形填空、阅读理解篇章带多道题）。\n' +
+    '只返回合法 JSON，不要任何 Markdown 或多余文字。结构如下：\n' +
+    '{\n' +
+    '  "title": "这组题的简短标题，如 盘锦红海滩阅读理解；无则空字符串",\n' +
+    '  "questionType": "题型，如 单项选择/阅读理解/完形填空",\n' +
+    '  "difficulty": "basic 或 medium 或 advanced",\n' +
+    '  "knowledgePoints": ["知识点1","知识点2"],\n' +
+    '  "passage": "阅读理解正文（若不是阅读理解则填空字符串）",\n' +
+    '  "items": [\n' +
+    '    {\n' +
+    '      "stem": "题干（不含选项文字）",\n' +
+    '      "options": ["A. 选项文本","B. 选项文本","C. 选项文本","D. 选项文本"],\n' +
+    '      "correctOption": "正确选项字母，如 B",\n' +
+    '      "explanation": "这道题的答案与简要解析"\n' +
+    '    }\n' +
+    '  ]\n' +
+    '}\n' +
+    '要求：options 必须是含 A./B./C./D. 前缀的字符串数组；correctOption 只填字母；items 至少包含一题；内容不要省略。';
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      messages: [
+        { role: 'system', content: systemText },
+        { role: 'user', content: `题目原文：\n${rawText}` },
+      ],
+      response_format: { type: 'json_object' },
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`extract request failed: ${response.status}`);
+  }
+
+  const payload = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = payload.choices?.[0]?.message?.content;
+  if (!text) {
+    throw new Error('extract response did not include content');
+  }
+  return normalizeExtracted(JSON.parse(text) as Record<string, unknown>);
+}
+
+export async function extractQuestionBank(rawText: string): Promise<ExtractedQuestion> {
+  const config = getRuntimeConfig();
+  if (!config.provider || !config.apiKey || !config.model) {
+    throw new Error('未配置大模型，无法智能采集题库。请先到「大模型配置」页填写 API Key。');
+  }
+  return requestExtract(config.provider, config.apiKey, config.model, rawText);
+}

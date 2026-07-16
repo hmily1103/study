@@ -196,6 +196,7 @@
           <button data-view="main" class="active">陪练主页</button>
           <button data-view="student">学生信息</button>
           <button data-view="llm">大模型配置</button>
+          <button data-view="bank">题库采集</button>
         </nav>
       </header>
 
@@ -344,6 +345,39 @@
           </div>
         </section>
       </section>
+
+      <!-- ============ 视图四：题库采集模块 ============ -->
+      <section id="view-bank" class="view">
+        <p class="subhead">把网上搜来的题贴进来，点「智能采集」，系统用大模型自动识别题型 / 选项 / 答案 / 知识点并结构化，确认后存进本地题库。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <div class="layout">
+          <section class="panel stack">
+            <div>
+              <h2>粘贴题目原文</h2>
+              <label>题目内容（支持单题或阅读理解篇章多题）
+                <textarea id="bankRawText" style="min-height:220px;" placeholder="把从网上搜到的题整段粘贴到这里，例如一篇阅读理解 + 选择题"></textarea>
+              </label>
+              <div class="button-row" style="margin-top:12px;">
+                <button id="extractBankBtn">智能采集</button>
+              </div>
+            </div>
+            <div>
+              <h2>已采集题库</h2>
+              <div id="bankList" class="card"><div class="small">还没有采集的题目。</div></div>
+            </div>
+          </section>
+          <section class="panel stack">
+            <div>
+              <h2>结构化预览</h2>
+              <div id="bankPreview" class="card"><div class="small">点「智能采集」后，这里会显示识别结果，确认无误后保存。</div></div>
+              <div class="button-row" style="margin-top:12px;">
+                <button id="saveBankBtn" class="secondary">保存到题库</button>
+              </div>
+              <div id="bankSaveStatus" class="status" style="display:none; margin-top:12px;"></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
     </div>
 
     <script>
@@ -927,10 +961,90 @@
         }
       });
 
+      /* ---------- 题库采集 ---------- */
+      let pendingBank = null;
+
+      async function extractBank() {
+        const raw = $('bankRawText').value.trim();
+        if (!raw) { alert('请先粘贴题目原文'); return; }
+        try {
+          const data = await api('/api/v1/question-bank/extract', 'POST', { rawText: raw });
+          pendingBank = data.extracted;
+          renderBankPreview(pendingBank);
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      function renderBankPreview(e) {
+        const itemsHtml = (e.items || []).map((it, i) => `
+          <div class="card" style="margin-top:10px;">
+            <div><strong>${i + 1}. ${it.stem}</strong></div>
+            <div>${(it.options || []).map((o) => `<div>${o.label ? o.label + '. ' : ''}${o.text}</div>`).join('')}</div>
+            <div class="small">正确答案：<b>${it.correctOption || '—'}</b></div>
+            <div class="small">解析：${it.explanation || '—'}</div>
+          </div>
+        `).join('');
+        $('bankPreview').innerHTML = `
+          <div><strong>标题：</strong>${e.title || '（无）'}</div>
+          <div><strong>题型：</strong>${e.questionType || '—'}　<strong>难度：</strong>${e.difficulty || '—'}</div>
+          <div>${(e.knowledgePoints || []).map((k) => `<span class="tag">${k}</span>`).join('')}</div>
+          ${e.passage ? `<div style="margin-top:8px;"><strong>篇章正文：</strong><div class="small">${e.passage}</div></div>` : ''}
+          <div style="margin-top:10px;"><strong>题目（${e.items ? e.items.length : 0} 道）：</strong></div>
+          ${itemsHtml}
+        `;
+      }
+
+      async function saveBankItem() {
+        if (!pendingBank) { alert('请先点击「智能采集」'); return; }
+        try {
+          const entry = { ...pendingBank, rawText: $('bankRawText').value.trim() };
+          const data = await api('/api/v1/question-bank', 'POST', entry);
+          $('bankSaveStatus').style.display = 'block';
+          $('bankSaveStatus').textContent = `已保存到题库（当前共 ${data.count} 条）`;
+          pendingBank = null;
+          await loadBank();
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      async function loadBank() {
+        try {
+          const data = await api('/api/v1/question-bank');
+          const entries = data.entries || [];
+          if (!entries.length) {
+            $('bankList').innerHTML = '<div class="small">还没有采集的题目。</div>';
+            return;
+          }
+          $('bankList').innerHTML = entries.slice().reverse().map((e) => `
+            <div class="card" style="margin-top:10px;">
+              <div><strong>${e.title || e.questionType || '未命名'}</strong> · ${e.questionType || '—'} · ${e.difficulty || '—'}</div>
+              <div class="small">${(e.knowledgePoints || []).join('、') || '—'}</div>
+              <div class="small">题目数：${e.items ? e.items.length : 0}</div>
+              <button class="link" data-bank-del="${e.id}">删除</button>
+            </div>
+          `).join('');
+          document.querySelectorAll('[data-bank-del]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              if (!confirm('确定删除该题库条目？')) return;
+              await api(`/api/v1/question-bank/${btn.dataset.bankDel}`, 'DELETE');
+              await loadBank();
+            });
+          });
+        } catch (error) {
+          /* ignore */
+        }
+      }
+
+      $('extractBankBtn').addEventListener('click', extractBank);
+      $('saveBankBtn').addEventListener('click', saveBankItem);
+
       renderState();
       renderRuntimeStatus();
       loadRuntimeStatus();
       loadStudentList();
+      loadBank();
     </script>
   </body>
 </html>

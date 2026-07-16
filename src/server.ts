@@ -6,12 +6,13 @@ import cors from 'cors';
 import express from 'express';
 
 import { generatePracticeSet } from './analysisMock.js';
-import { analyzeQuestion, getAnalysisRuntimeStatus } from './analysisService.js';
+import { analyzeQuestion, extractQuestionBank, getAnalysisRuntimeStatus } from './analysisService.js';
 import { store } from './dataStore.js';
 import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
 import { deleteStudent, loadStudents, upsertStudent } from './localStudentStore.js';
 import type { PersistedStudent } from './localStudentStore.js';
+import { deleteBankEntry, loadBank, upsertBankEntry, type QuestionBankEntry } from './questionBankStore.js';
 import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
@@ -258,6 +259,68 @@ app.post('/api/v1/question-analyses', async (req, res) => {
       explanation: analysis.explanationContent,
     }),
   );
+});
+
+/* ---------- 题库采集 ---------- */
+app.post('/api/v1/question-bank/extract', async (req, res) => {
+  try {
+    const { rawText } = req.body ?? {};
+    if (!rawText || !String(rawText).trim()) {
+      res.status(400).json({ code: 400, message: '请提供题目原文', data: null });
+      return;
+    }
+    const extracted = await extractQuestionBank(String(rawText));
+    res.json(ok({ extracted }));
+  } catch (error) {
+    res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '采集失败', data: null });
+  }
+});
+
+app.get('/api/v1/question-bank', (_req, res) => {
+  res.json(ok({ entries: loadBank() }));
+});
+
+app.post('/api/v1/question-bank', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const entry: QuestionBankEntry = {
+      id: randomUUID(),
+      title: String(body.title ?? '').trim(),
+      questionType: String(body.questionType ?? '').trim(),
+      difficulty: body.difficulty === 'medium' || body.difficulty === 'advanced' ? body.difficulty : 'basic',
+      knowledgePoints: Array.isArray(body.knowledgePoints) ? body.knowledgePoints.map(String) : [],
+      passage: String(body.passage ?? '').trim(),
+      items: Array.isArray(body.items)
+        ? body.items.map((it: Record<string, unknown>) => ({
+            id: randomUUID(),
+            stem: String(it.stem ?? '').trim(),
+            options: Array.isArray(it.options)
+              ? it.options.map((o: unknown) => {
+                  if (typeof o === 'string') {
+                    const m = o.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+                    return m ? { label: m[1].toUpperCase(), text: m[2].trim() } : { label: '', text: String(o).trim() };
+                  }
+                  const ro = o as Record<string, unknown>;
+                  return { label: String(ro.label ?? '').toUpperCase(), text: String(ro.text ?? '').trim() };
+                })
+              : [],
+            correctOption: String(it.correctOption ?? '').trim().toUpperCase(),
+            explanation: String(it.explanation ?? '').trim(),
+          }))
+        : [],
+      rawText: String(body.rawText ?? '').trim(),
+      createdAt: new Date().toISOString(),
+    };
+    const list = upsertBankEntry(entry);
+    res.json(ok({ entry, count: list.length }));
+  } catch (error) {
+    res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '保存失败', data: null });
+  }
+});
+
+app.delete('/api/v1/question-bank/:id', (req, res) => {
+  const list = deleteBankEntry(req.params.id);
+  res.json(ok({ count: list.length }));
 });
 
 app.post('/api/v1/explanation-events', (req, res) => {
