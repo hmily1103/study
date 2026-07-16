@@ -196,7 +196,7 @@
           <button data-view="main" class="active">陪练主页</button>
           <button data-view="student">学生信息</button>
           <button data-view="llm">大模型配置</button>
-          <button data-view="bank">题库采集</button>
+          <button data-view="bank">题库</button>
         </nav>
       </header>
 
@@ -346,9 +346,9 @@
         </section>
       </section>
 
-      <!-- ============ 视图四：题库采集模块 ============ -->
+      <!-- ============ 视图四：题库采集 + 练习模块 ============ -->
       <section id="view-bank" class="view">
-        <p class="subhead">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <p class="subhead">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。存好之后，点条目上的「开始练习」就能直接拿库里的题做练习，作答结果会沉淀到策略引擎的弱项统计里。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
         <div class="layout">
           <section class="panel stack">
             <div>
@@ -377,6 +377,15 @@
             </div>
           </section>
         </div>
+
+        <!-- 从库练习面板 -->
+        <section id="bankPracticePanel" class="panel stack" style="display:none; margin-top:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <h2 style="margin:0;">从库练习</h2>
+            <button id="closeBankPracticeBtn" class="secondary">收起练习</button>
+          </div>
+          <div id="bankPracticeBody"><div class="small">在上方题库条目点「开始练习」即可进入。</div></div>
+        </section>
       </section>
 
     </div>
@@ -391,6 +400,8 @@
         latestResults: {},
         runtimeStatus: null,
         studentList: [],
+        bankEntries: [],
+        lastWeakPoints: [],
       };
 
       const $ = (id) => document.getElementById(id);
@@ -1026,6 +1037,7 @@
         try {
           const data = await api('/api/v1/question-bank');
           const entries = data.entries || [];
+          state.bankEntries = entries;
           if (!entries.length) {
             $('bankList').innerHTML = '<div class="small">还没有采集的题目。</div>';
             return;
@@ -1035,7 +1047,10 @@
               <div><strong>${e.title || e.questionType || '未命名'}</strong> · ${e.questionType || '—'} · ${e.difficulty || '—'}</div>
               <div class="small">${(e.knowledgePoints || []).join('、') || '—'}</div>
               <div class="small">题目数：${e.items ? e.items.length : 0}</div>
-              <button class="link" data-bank-del="${e.id}">删除</button>
+              <div class="button-row" style="margin-top:8px;">
+                <button class="link" data-bank-practice="${e.id}">开始练习</button>
+                <button class="link" data-bank-del="${e.id}">删除</button>
+              </div>
             </div>
           `).join('');
           document.querySelectorAll('[data-bank-del]').forEach((btn) => {
@@ -1045,10 +1060,135 @@
               await loadBank();
             });
           });
+          document.querySelectorAll('[data-bank-practice]').forEach((btn) => {
+            btn.addEventListener('click', () => openBankPractice(btn.dataset.bankPractice));
+          });
         } catch (error) {
           /* ignore */
         }
       }
+
+      /* ---------- 从库练习 ---------- */
+      state.bankPracticeResults = {};
+
+      async function openBankPractice(entryId) {
+        if (!state.studentId) {
+          alert('请先在主页「当前学生」里选一个学生，练习结果才会记录到他的弱项里。');
+          showView('main');
+          return;
+        }
+        const entry = (state.bankEntries || []).find((e) => e.id === entryId);
+        if (!entry) return;
+        state.bankPracticeResults[entryId] = state.bankPracticeResults[entryId] || {};
+        let weakPoints = [];
+        try {
+          const stu = await api(`/api/v1/students/${state.studentId}`);
+          weakPoints = stu.weakPoints || [];
+        } catch (error) { /* ignore */ }
+        renderBankPractice(entry, weakPoints);
+        $('bankPracticePanel').style.display = 'block';
+        $('bankPracticePanel').scrollIntoView({ behavior: 'smooth' });
+      }
+
+      function renderBankPractice(entry, weakPoints) {
+        const results = state.bankPracticeResults[entry.id] || {};
+        const items = entry.items || [];
+        const answeredCount = items.filter((it) => results[it.id]).length;
+        const correctCount = items.filter((it) => results[it.id] && results[it.id].isCorrect).length;
+
+        const itemsHtml = items.map((it, i) => {
+          const result = results[it.id];
+          const optionsHtml = (it.options || []).map((o) => {
+            let cls = 'option-btn';
+            if (result) {
+              if (o.label === result.correctOption) cls += ' correct';
+              if (o.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
+            }
+            return `<button class="${cls}" data-bank-entry="${entry.id}" data-bank-q="${it.id}" data-option="${o.label}" ${result ? 'disabled' : ''}>${o.label}. ${o.text}</button>`;
+          }).join('');
+          const feedbackHtml = result ? `
+            <div class="result-box">
+              <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
+              <div>你的答案：${result.selectedOption}</div>
+              <div>正确答案：${result.correctOption}</div>
+              <div>讲解：${result.explanation}</div>
+            </div>
+          ` : '';
+          return `
+            <div class="card" style="margin-top:10px;">
+              <div><strong>${i + 1}. ${it.stem}</strong></div>
+              <div class="stack" style="margin-top:10px;">${optionsHtml}</div>
+              ${feedbackHtml}
+            </div>
+          `;
+        }).join('');
+
+        $('bankPracticeBody').innerHTML = `
+          <div><strong>${entry.title || entry.questionType || '未命名'}</strong> · ${entry.questionType || '—'} · ${entry.difficulty || '—'}</div>
+          <div>${(entry.knowledgePoints || []).map((k) => `<span class="tag">${k}</span>`).join('')}</div>
+          <div class="small" style="margin-top:8px;">题目数：${items.length}　本轮已答：${answeredCount}　答对：${correctCount}</div>
+          <div id="bankWeakFeedback" class="status" style="display:none; margin-top:10px;"></div>
+          <div class="stack" style="margin-top:12px;">${itemsHtml}</div>
+          <div class="button-row" style="margin-top:12px;">
+            <button id="resetBankPracticeBtn" class="secondary">重做本题组</button>
+          </div>
+        `;
+
+        if (weakPoints && weakPoints.length) renderBankWeakFeedback(weakPoints, entry);
+
+        document.querySelectorAll('[data-bank-q]').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            const t = e.currentTarget;
+            await submitBankAnswer(t.dataset.bankEntry, t.dataset.bankQ, t.dataset.option);
+          });
+        });
+        $('resetBankPracticeBtn')?.addEventListener('click', () => {
+          state.bankPracticeResults[entry.id] = {};
+          renderBankPractice(entry, state.lastWeakPoints || []);
+        });
+      }
+
+      function renderBankWeakFeedback(weakPoints, entry) {
+        state.lastWeakPoints = weakPoints;
+        const box = $('bankWeakFeedback');
+        if (!box) return;
+        const kps = entry.knowledgePoints.length ? entry.knowledgePoints : ['未分类'];
+        const lines = kps.map((kp) => {
+          const wp = weakPoints.find((w) => w.knowledgePoint === kp);
+          if (!wp) return `${kp}：暂无练习记录`;
+          const rate = Math.round((wp.correctCount / wp.practiceCount) * 100);
+          return `${kp}：已练 ${wp.practiceCount} 次，对 ${wp.correctCount}（${rate}%），错 ${wp.wrongCount}`;
+        }).join('；');
+        box.style.display = 'block';
+        box.textContent = '弱项反馈：' + lines;
+      }
+
+      async function submitBankAnswer(entryId, itemId, option) {
+        try {
+          const data = await api('/api/v1/bank-practice/attempt', 'POST', {
+            studentId: state.studentId,
+            entryId,
+            itemId,
+            selectedOption: option,
+            confidenceLevel: 'medium',
+          });
+          state.bankPracticeResults[entryId] = state.bankPracticeResults[entryId] || {};
+          state.bankPracticeResults[entryId][itemId] = {
+            selectedOption: data.selectedOption,
+            correctOption: data.correctOption,
+            isCorrect: data.isCorrect,
+            explanation: data.explanation,
+          };
+          const entry = (state.bankEntries || []).find((e) => e.id === entryId);
+          if (entry) renderBankPractice(entry, data.weakPoints || state.lastWeakPoints || []);
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      $('closeBankPracticeBtn')?.addEventListener('click', () => {
+        $('bankPracticePanel').style.display = 'none';
+      });
 
       $('extractBankBtn').addEventListener('click', extractBank);
       $('generateBankBtn').addEventListener('click', generateBank);

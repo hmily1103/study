@@ -336,6 +336,43 @@ app.delete('/api/v1/question-bank/:id', (req, res) => {
   res.json(ok({ count: list.length }));
 });
 
+/* ---------- 从库选题练习 ---------- */
+app.post('/api/v1/bank-practice/attempt', (req, res) => {
+  const { studentId, entryId, itemId, selectedOption, confidenceLevel } = req.body ?? {};
+  if (!store.getStudent(studentId)) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const entry = loadBank().find((e) => e.id === entryId);
+  if (!entry) {
+    res.status(404).json(notFound('题库条目不存在'));
+    return;
+  }
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) {
+    res.status(404).json(notFound('题目不存在'));
+    return;
+  }
+
+  const selected = String(selectedOption ?? '').toUpperCase() as 'A' | 'B' | 'C' | 'D';
+  const isCorrect = selected === item.correctOption;
+  const knowledgePoints = entry.knowledgePoints.length ? entry.knowledgePoints : ['未分类'];
+  for (const kp of knowledgePoints) {
+    store.updateWeakPoint(studentId, kp, isCorrect);
+  }
+
+  res.json(
+    ok({
+      recorded: true,
+      isCorrect,
+      selectedOption: selected,
+      correctOption: item.correctOption,
+      explanation: item.explanation,
+      weakPoints: store.getWeakPoints(studentId),
+    }),
+  );
+});
+
 app.post('/api/v1/explanation-events', (req, res) => {
   const { sessionId, analysisId, studentId, eventType, eventValue } = req.body ?? {};
   const analysis = store.getAnalysis(analysisId);
