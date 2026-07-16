@@ -2,7 +2,7 @@ import { analyzeQuestion as analyzeQuestionMock, generatePracticeSet, type Pract
 import { getMaskedApiKey, loadLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
-import { PracticeQuestionOption } from './dataStore.js';
+import { store, PracticeQuestionOption } from './dataStore.js';
 
 export interface AnalysisResult {
   questionType: string;
@@ -101,20 +101,21 @@ function normalizeAnalysisResult(payload: LlmAnalysisPayload): AnalysisResult {
   };
 }
 
-function buildPrompt(questionText: string, studentComment?: string): string {
+function buildPrompt(questionText: string, studentComment?: string, studentCtx?: string): string {
   return [
     '你是一个初中英语陪练老师，要分析学生提交的一道题。',
     '请输出结构化 JSON，不要输出 Markdown。',
     '目标：判断题型、提取知识点、判断难度、总结学生可能卡住的位置，并生成讲解。',
     '学生长期画像如下，请始终纳入判断：',
     defaultStudentMemory.promptContext,
+    studentCtx ? `\n当前学生具体情况与讲解深度要求：\n${studentCtx}` : '',
     '',
     `题目：${questionText || '（空）'}`,
     `学生补充：${studentComment || '（无）'}`,
   ].join('\n');
 }
 
-function buildRequestBody(model: string, prompt: string) {
+function buildRequestBody(model: string, prompt: string, depthInstruction?: string) {
   return {
     model,
     input: [
@@ -124,7 +125,9 @@ function buildRequestBody(model: string, prompt: string) {
           {
             type: 'input_text',
             text:
-              '你是一个中文初中英语教辅分析助手。你必须只返回合法 JSON。难度只能是 basic、medium、advanced。knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是字符串数组。',
+              '你是一个中文初中英语教辅分析助手。你必须只返回合法 JSON。难度只能是 basic、medium、advanced。knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是字符串数组。\n' +
+              'explanationContent.finalAnswer 必须是完整讲解长文，按五层用换行与标题写（完形填空逐空拆解，阅读/语法题逐题拆解）：一、文章整体概括；二、逐空/逐题精细拆解（答案X；词义区分；句意；选择理由）；三、重难点单独深挖（解题口诀或技巧）；四、通用做题方法总结；五、一句话考点总结。\n' +
+              (depthInstruction ? `${depthInstruction}\n` : ''),
           },
         ],
       },
@@ -170,7 +173,7 @@ function buildRequestBody(model: string, prompt: string) {
   };
 }
 
-async function requestOpenAiResponses(apiKey: string, model: string, questionText: string, studentComment?: string): Promise<AnalysisResult> {
+async function requestOpenAiResponses(apiKey: string, model: string, questionText: string, studentComment?: string, depthInstruction?: string, studentCtx?: string): Promise<AnalysisResult> {
   const url = 'https://api.openai.com/v1/responses';
   const response = await fetch(url, {
     method: 'POST',
@@ -178,7 +181,7 @@ async function requestOpenAiResponses(apiKey: string, model: string, questionTex
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify(buildRequestBody(model, buildPrompt(questionText, studentComment))),
+    body: JSON.stringify(buildRequestBody(model, buildPrompt(questionText, studentComment, studentCtx), depthInstruction)),
   });
 
   if (!response.ok) {
@@ -193,7 +196,7 @@ async function requestOpenAiResponses(apiKey: string, model: string, questionTex
   return normalizeAnalysisResult(JSON.parse(payload.output_text) as LlmAnalysisPayload);
 }
 
-async function requestDeepSeekChat(apiKey: string, model: string, questionText: string, studentComment?: string): Promise<AnalysisResult> {
+async function requestDeepSeekChat(apiKey: string, model: string, questionText: string, studentComment?: string, depthInstruction?: string, studentCtx?: string): Promise<AnalysisResult> {
   const url = 'https://api.deepseek.com/v1/chat/completions';
   const systemText =
     '你是一个中文初中英语教辅分析助手。只返回合法 JSON，不要任何 Markdown 或多余文字。\n' +
@@ -207,11 +210,12 @@ async function requestDeepSeekChat(apiKey: string, model: string, questionText: 
     '    "guidedQuestions": ["引导学生思考的具体问题1","问题2","问题3"],\n' +
     '    "hints": ["提示1","提示2"],\n' +
     '    "fullSolutionSteps": ["解题步骤1","步骤2","步骤3"],\n' +
-    '    "finalAnswer": "针对该题的、具体的讲解与答案说明"\n' +
+    '    "finalAnswer": "完整讲解长文，按五层用换行与标题写（完形填空逐空拆解，阅读/语法题逐题拆解）：一、文章整体概括（主题/大意/题型/难度；语法题写考点背景）；二、逐空/逐题精细拆解（答案X；词义区分：A…B…C…；句意：…；选择理由：…）；三、重难点单独深挖（本题核心卡点的解题口诀或技巧）；四、通用做题方法总结（该类题型四步解题法）；五、一句话考点总结"\n' +
     '  }\n' +
     '}\n' +
     '请结合题目和学生补充给出有针对性的内容；finalAnswer 要直接讲清楚这道题的答案和理由，不要说空话。\n' +
-    '注意：knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是 JSON 数组（用方括号），不要写成字符串。';
+    '注意：knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是 JSON 数组（用方括号），不要写成字符串。\n' +
+    (depthInstruction ? `\n【讲解深度要求】${depthInstruction}` : '');
 
   const callOnce = async (): Promise<LlmAnalysisPayload> => {
     const response = await fetch(url, {
@@ -225,7 +229,7 @@ async function requestDeepSeekChat(apiKey: string, model: string, questionText: 
         temperature: 0,
         messages: [
           { role: 'system', content: systemText },
-          { role: 'user', content: buildPrompt(questionText, studentComment) },
+          { role: 'user', content: buildPrompt(questionText, studentComment, studentCtx) },
         ],
         response_format: { type: 'json_object' },
       }),
@@ -258,15 +262,35 @@ async function requestDeepSeekChat(apiKey: string, model: string, questionText: 
   return normalizeAnalysisResult(payload);
 }
 
-export async function analyzeQuestion(questionText: string, studentComment?: string): Promise<AnalysisResult> {
+export async function analyzeQuestion(questionText: string, studentComment?: string, studentId?: string): Promise<AnalysisResult> {
   const config = getRuntimeConfig();
+
+  // 读取该生弱项 + 策略画像，决定讲解深度（自适应陪练核心）
+  let depthInstruction = '';
+  let studentCtx = '';
+  if (studentId) {
+    const weak = store.getWeakPoints(studentId);
+    const profile = store.getStrategyProfile(studentId);
+    const totalWrong = weak.reduce((s, w) => s + (w.wrongCount || 0), 0);
+    const masteryHigh = (profile.difficultyReadinessScore ?? 0) >= 2 && weak.length === 0;
+    const depth = masteryHigh ? 'concise' : 'full';
+    const weakKp = weak.slice(0, 5).map((w) => `${w.knowledgePoint}(错${w.wrongCount})`).join('、');
+    studentCtx =
+      `讲解风格偏好=${profile.preferredExplanationStyle ?? 'guided'}；` +
+      `难度承受分=${profile.difficultyReadinessScore ?? 0}；` +
+      `当前弱项=${weakKp || '暂无'}。`;
+    depthInstruction =
+      depth === 'full'
+        ? '该生弱项较多或基础较弱，请给出【完整五层讲解】（文章概括→逐空/逐题拆解→重难点深挖→方法总结→考点总结），内容要具体有血肉，不要省略。'
+        : '该生掌握较好，可给【精简讲解】（答案+关键理由+一句方法即可），但仍须具体，不要空话。';
+  }
 
   try {
     if (config.provider && config.apiKey && config.model) {
       if (config.provider === 'deepseek') {
-        return await requestDeepSeekChat(config.apiKey, config.model, questionText, studentComment);
+        return await requestDeepSeekChat(config.apiKey, config.model, questionText, studentComment, depthInstruction, studentCtx);
       }
-      return await requestOpenAiResponses(config.apiKey, config.model, questionText, studentComment);
+      return await requestOpenAiResponses(config.apiKey, config.model, questionText, studentComment, depthInstruction, studentCtx);
     }
     throw new Error('LLM runtime config is missing');
   } catch (error) {

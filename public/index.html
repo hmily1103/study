@@ -157,6 +157,8 @@
       .role-switch button { font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border, #ddd); background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
       .role-switch button.active { background: var(--primary, #315ea8); color: #fff; border-color: transparent; }
       .small { font-size: 13px; color: var(--muted); }
+      .pre-wrap { white-space: pre-wrap; line-height: 1.7; margin-top: 4px; }
+      .answer-block { margin-top: 10px; padding: 12px; background: var(--color-background-secondary); border: 1px solid var(--color-border-tertiary); border-radius: var(--border-radius-md); }
       .hint-box {
         margin-top: 10px;
         padding: 12px;
@@ -557,7 +559,7 @@
           <ul class="list">${(data.explanation.hints || []).map((item) => `<li>${item}</li>`).join('')}</ul>
           <p><strong>完整思路：</strong></p>
           <ul class="list">${(data.explanation.fullSolutionSteps || []).map((item) => `<li>${item}</li>`).join('')}</ul>
-          <p><strong>一句话总结：</strong>${data.explanation.finalAnswer}</p>
+          <div class="answer-block"><strong>完整讲解：</strong><div class="pre-wrap">${escapeHtml(data.explanation.finalAnswer || '')}</div></div>
           <div class="button-row" style="margin-top: 12px;">
             <button id="generatePracticeBtn">生成练习题</button>
           </div>

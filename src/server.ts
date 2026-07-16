@@ -230,7 +230,7 @@ app.post('/api/v1/question-analyses', async (req, res) => {
     return;
   }
 
-  const analysisResult = await analyzeQuestion(String(questionText ?? ''), studentComment);
+  const analysisResult = await analyzeQuestion(String(questionText ?? ''), studentComment, studentId);
   const analysis = store.createAnalysis({
     sessionId,
     studentId,
