@@ -348,7 +348,7 @@
 
       <!-- ============ 视图四：题库采集模块 ============ -->
       <section id="view-bank" class="view">
-        <p class="subhead">把网上搜来的题贴进来，点「智能采集」，系统用大模型自动识别题型 / 选项 / 答案 / 知识点并结构化，确认后存进本地题库。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <p class="subhead">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
         <div class="layout">
           <section class="panel stack">
             <div>
@@ -358,6 +358,7 @@
               </label>
               <div class="button-row" style="margin-top:12px;">
                 <button id="extractBankBtn">智能采集</button>
+                <button id="generateBankBtn" class="secondary">AI 生成新题</button>
               </div>
             </div>
             <div>
@@ -368,7 +369,7 @@
           <section class="panel stack">
             <div>
               <h2>结构化预览</h2>
-              <div id="bankPreview" class="card"><div class="small">点「智能采集」后，这里会显示识别结果，确认无误后保存。</div></div>
+              <div id="bankPreview" class="card"><div class="small">点「智能采集」或「AI 生成新题」后，这里会显示结果，确认无误后保存。</div></div>
               <div class="button-row" style="margin-top:12px;">
                 <button id="saveBankBtn" class="secondary">保存到题库</button>
               </div>
@@ -976,6 +977,18 @@
         }
       }
 
+      async function generateBank() {
+        const raw = $('bankRawText').value.trim();
+        if (!raw) { alert('请先粘贴材料（阅读篇章 / 知识点 / 一道例题均可）'); return; }
+        try {
+          const data = await api('/api/v1/question-bank/generate', 'POST', { rawText: raw, targetCount: 5 });
+          pendingBank = data.extracted;
+          renderBankPreview(pendingBank);
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
       function renderBankPreview(e) {
         const itemsHtml = (e.items || []).map((it, i) => `
           <div class="card" style="margin-top:10px;">
@@ -1038,6 +1051,7 @@
       }
 
       $('extractBankBtn').addEventListener('click', extractBank);
+      $('generateBankBtn').addEventListener('click', generateBank);
       $('saveBankBtn').addEventListener('click', saveBankItem);
 
       renderState();

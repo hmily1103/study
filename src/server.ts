@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 
-import { analyzeQuestion, extractQuestionBank, generatePracticeQuestions, getAnalysisRuntimeStatus } from './analysisService.js';
+import { analyzeQuestion, extractQuestionBank, generateBankQuestions, generatePracticeQuestions, getAnalysisRuntimeStatus } from './analysisService.js';
 import { store } from './dataStore.js';
 import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
@@ -272,6 +272,20 @@ app.post('/api/v1/question-bank/extract', async (req, res) => {
     res.json(ok({ extracted }));
   } catch (error) {
     res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '采集失败', data: null });
+  }
+});
+
+app.post('/api/v1/question-bank/generate', async (req, res) => {
+  try {
+    const { rawText, targetCount } = req.body ?? {};
+    if (!rawText || !String(rawText).trim()) {
+      res.status(400).json({ code: 400, message: '请提供材料原文', data: null });
+      return;
+    }
+    const extracted = await generateBankQuestions(String(rawText), Number(targetCount) || 5);
+    res.json(ok({ extracted }));
+  } catch (error) {
+    res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '生成失败', data: null });
   }
 });
 

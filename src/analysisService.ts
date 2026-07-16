@@ -401,6 +401,74 @@ export async function extractQuestionBank(rawText: string): Promise<ExtractedQue
   return requestExtract(config.provider, config.apiKey, config.model, rawText);
 }
 
+async function requestGenerate(provider: string, apiKey: string, model: string, rawText: string, targetCount: number): Promise<ExtractedQuestion> {
+  const url =
+    provider === 'deepseek'
+      ? 'https://api.deepseek.com/v1/chat/completions'
+      : 'https://api.openai.com/v1/chat/completions';
+  const systemText =
+    '你是中考英语题库出题助手。用户会提供一段材料（可能是一篇阅读理解、一个知识点说明、或一道例题）。\n' +
+    '请基于这段材料，生成全新的练习题，返回与采集一致的 JSON 结构：\n' +
+    '{\n' +
+    '  "title": "生成题组的简短标题",\n' +
+    '  "questionType": "题型，如 单项选择/阅读理解/完形填空",\n' +
+    '  "difficulty": "basic 或 medium 或 advanced",\n' +
+    '  "knowledgePoints": ["知识点1","知识点2"],\n' +
+    '  "passage": "若生成的题需要依托短文则填之，否则填空字符串",\n' +
+    '  "items": [\n' +
+    '    {\n' +
+    '      "stem": "题干（不含选项文字）",\n' +
+    '      "options": ["A. 选项文本","B. 选项文本","C. 选项文本","D. 选项文本"],\n' +
+    '      "correctOption": "正确选项字母，如 B",\n' +
+    '      "explanation": "这道题的答案与简要解析"\n' +
+    '    }\n' +
+    '  ]\n' +
+    '}\n' +
+    '要求：\n' +
+    `1) 生成 ${targetCount} 道题；\n` +
+    '2) 新题必须是原创、与材料里原有的题目不重复（若是阅读理解，请出材料未直接问到的新角度：推断、词义、写作意图等）；\n' +
+    '3) options 必须是含 A./B./C./D. 前缀的字符串数组；correctOption 只填字母；\n' +
+    '4) 难度适中（中考），内容不要省略。';
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      messages: [
+        { role: 'system', content: systemText },
+        { role: 'user', content: `材料原文：\n${rawText}` },
+      ],
+      response_format: { type: 'json_object' },
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`generate request failed: ${response.status}`);
+  }
+
+  const payload = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = payload.choices?.[0]?.message?.content;
+  if (!text) {
+    throw new Error('generate response did not include content');
+  }
+  return normalizeExtracted(JSON.parse(text) as Record<string, unknown>);
+}
+
+export async function generateBankQuestions(rawText: string, targetCount = 5): Promise<ExtractedQuestion> {
+  const config = getRuntimeConfig();
+  if (!config.provider || !config.apiKey || !config.model) {
+    throw new Error('未配置大模型，无法生成题目。请先到「大模型配置」页填写 API Key。');
+  }
+  return requestGenerate(config.provider, config.apiKey, config.model, rawText, targetCount);
+}
+
 export interface PracticeGenerationParams {
   questionType: string;
   knowledgePoints: string[];
