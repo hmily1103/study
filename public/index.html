@@ -1131,7 +1131,9 @@
           <div class="stack" style="margin-top:12px;">${itemsHtml}</div>
           <div class="button-row" style="margin-top:12px;">
             <button id="resetBankPracticeBtn" class="secondary">重做本题组</button>
+            <button id="bankEvaluateBtn" ${answeredCount ? '' : 'disabled'}>更新策略画像</button>
           </div>
+          <div id="bankStrategyBox" class="card" style="margin-top:12px; display:none;"></div>
         `;
 
         if (weakPoints && weakPoints.length) renderBankWeakFeedback(weakPoints, entry);
@@ -1146,6 +1148,7 @@
           state.bankPracticeResults[entry.id] = {};
           renderBankPractice(entry, state.lastWeakPoints || []);
         });
+        $('bankEvaluateBtn')?.addEventListener('click', () => evaluateBankStrategy(entry));
       }
 
       function renderBankWeakFeedback(weakPoints, entry) {
@@ -1181,6 +1184,41 @@
           };
           const entry = (state.bankEntries || []).find((e) => e.id === entryId);
           if (entry) renderBankPractice(entry, data.weakPoints || state.lastWeakPoints || []);
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      async function evaluateBankStrategy(entry) {
+        const results = Object.values(state.bankPracticeResults[entry.id] || {}).map((r) => ({
+          isCorrect: r.isCorrect,
+          difficulty: entry.difficulty,
+        }));
+        if (!results.length) {
+          alert('请先至少作答一道题再更新策略画像');
+          return;
+        }
+        try {
+          const data = await api('/api/v1/bank-practice/evaluate', 'POST', {
+            studentId: state.studentId,
+            entryId: entry.id,
+            results,
+          });
+          const s = data.updatedStrategy;
+          const box = $('bankStrategyBox');
+          box.style.display = 'block';
+          box.innerHTML = `
+            <h3>策略画像已更新</h3>
+            <div><strong>讲解风格：</strong>${s.preferredExplanationStyle}</div>
+            <div><strong>起始难度：</strong>${s.preferredDifficultyStart}</div>
+            <div><strong>提示容忍度：</strong>${s.hintToleranceLevel}</div>
+            <div><strong>完整解析依赖分：</strong>${s.fullSolutionDependencyScore}</div>
+            <div><strong>提示吸收分：</strong>${s.hintAbsorptionScore}</div>
+            <div><strong>难度承受分：</strong>${s.difficultyReadinessScore}</div>
+            <p><strong>变化原因：</strong></p>
+            <ul class="list">${(data.reasons || []).map((x) => `<li>${x}</li>`).join('') || '<li>本轮保持原策略</li>'}</ul>
+          `;
+          renderBankWeakFeedback(data.weakPoints, entry);
         } catch (error) {
           alert(error.message);
         }

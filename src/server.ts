@@ -373,6 +373,68 @@ app.post('/api/v1/bank-practice/attempt', (req, res) => {
   );
 });
 
+app.post('/api/v1/bank-practice/evaluate', (req, res) => {
+  const { studentId, entryId, results } = req.body ?? {};
+  const student = store.getStudent(studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const entry = loadBank().find((e) => e.id === entryId);
+  if (!entry) {
+    res.status(404).json(notFound('题库条目不存在'));
+    return;
+  }
+
+  const attempts = Array.isArray(results)
+    ? results
+        .filter((r) => r && typeof r.isCorrect === 'boolean')
+        .map((r) => ({
+          result: r.isCorrect ? ('correct' as const) : ('incorrect' as const),
+          difficulty: (r.difficulty === 'medium' || r.difficulty === 'advanced' ? r.difficulty : 'basic') as DifficultyLevel,
+        }))
+    : [];
+
+  if (!attempts.length) {
+    res.status(400).json({ code: 400, message: '还没有作答记录，无法评估策略', data: null });
+    return;
+  }
+
+  const previous = store.getStrategyProfile(studentId);
+  const weakPoint = store.getWeakPoints(studentId).find((item) => item.knowledgePoint === (entry.knowledgePoints[0] || '未分类'));
+  const decision = evaluateStrategyUpdate({ profile: previous, events: [], attempts, weakPoint });
+
+  const nextProfile: StudentStrategyProfile = {
+    studentId,
+    preferredExplanationStyle: decision.preferredExplanationStyle,
+    preferredDifficultyStart: decision.preferredDifficultyStart,
+    hintToleranceLevel: decision.hintToleranceLevel,
+    fullSolutionDependencyScore: decision.fullSolutionDependencyScore,
+    hintAbsorptionScore: decision.hintAbsorptionScore,
+    difficultyReadinessScore: decision.difficultyReadinessScore,
+    practiceConfidenceLevel: previous.practiceConfidenceLevel,
+  };
+
+  store.saveStrategyProfile(nextProfile);
+  store.addStrategyLog({
+    id: randomUUID(),
+    studentId,
+    previousStrategy: previous,
+    newStrategy: nextProfile,
+    triggerReason: decision.reasons.join('；') || '根据题库练习表现保持原策略',
+    createdAt: new Date().toISOString(),
+  });
+
+  res.json(
+    ok({
+      previousStrategy: previous,
+      updatedStrategy: nextProfile,
+      reasons: decision.reasons,
+      weakPoints: store.getWeakPoints(studentId),
+    }),
+  );
+});
+
 app.post('/api/v1/explanation-events', (req, res) => {
   const { sessionId, analysisId, studentId, eventType, eventValue } = req.body ?? {};
   const analysis = store.getAnalysis(analysisId);
