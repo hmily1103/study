@@ -151,6 +151,11 @@
       }
       .tag.ok { background: #e8f6ec; color: #2f8a4e; }
       .ok { color: #2f8a4e; font-weight: 600; }
+      body[data-mode="child"] .parent-only { display: none !important; }
+      body[data-mode="parent"] .child-only { display: none !important; }
+      .role-switch { margin-left: auto; display: flex; gap: 8px; }
+      .role-switch button { font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border, #ddd); background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
+      .role-switch button.active { background: var(--primary, #315ea8); color: #fff; border-color: transparent; }
       .small { font-size: 13px; color: var(--muted); }
       .hint-box {
         margin-top: 10px;
@@ -195,15 +200,19 @@
       <header class="topbar">
         <div class="brand">英语陪跑 Agent</div>
         <nav class="nav">
-          <button data-view="main" class="active">陪练主页</button>
-          <button data-view="student">学生信息</button>
-          <button data-view="llm">大模型配置</button>
-          <button data-view="bank">题库</button>
+          <button data-view="main" class="active parent-only">陪练主页</button>
+          <button data-view="student" class="parent-only">学生信息</button>
+          <button data-view="llm" class="parent-only">大模型配置</button>
+          <button data-view="bank" id="navBank">题库</button>
         </nav>
+        <div class="role-switch">
+          <button id="roleParentBtn" class="active">家长后台</button>
+          <button id="roleChildBtn">孩子练习</button>
+        </div>
       </header>
 
       <!-- ============ 视图一：陪练主页 ============ -->
-      <section id="view-main" class="view active">
+      <section id="view-main" class="view active parent-only">
         <p class="subhead">在这里选好学生、贴题、分析讲解、生成练习并更新策略画像。学生和大模型的配置分别在顶部对应的独立页面里管理。</p>
 
         <div class="layout">
@@ -281,7 +290,7 @@
       </section>
 
       <!-- ============ 视图二：学生信息模块 ============ -->
-      <section id="view-student" class="view">
+      <section id="view-student" class="view parent-only">
         <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。保存后会本地持久化，主页只需从下拉里选人即可。默认面向辽宁中考英语。</p>
         <section class="panel stack single">
           <div>
@@ -317,7 +326,7 @@
       </section>
 
       <!-- ============ 视图三：大模型配置模块 ============ -->
-      <section id="view-llm" class="view">
+      <section id="view-llm" class="view parent-only">
         <p class="subhead">在这里配置分析用的大模型。配置只保存在当前项目本地，仅供这个本地服务使用。配置好后，主页会显示是否已启用及使用的模型。</p>
         <section class="panel stack single">
           <div>
@@ -350,13 +359,17 @@
 
       <!-- ============ 视图四：题库采集 + 练习模块 ============ -->
       <section id="view-bank" class="view">
-        <p class="subhead">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。存好之后，点条目上的「开始练习」就能直接拿库里的题做练习，作答结果会沉淀到策略引擎的弱项统计里。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <p class="subhead parent-only">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。存好之后，点条目上的「开始练习」就能直接拿库里的题做练习，作答结果会沉淀到策略引擎的弱项统计里。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <div id="childDashboard" class="child-only panel stack" style="margin-bottom:14px;">
+          <h2>我的练习进度</h2>
+          <div id="childDashboardBody"><div class="small">正在加载…</div></div>
+        </div>
         <div class="button-row" style="margin:14px 0 4px;">
           <button id="smartPracticeBtn">智能选题练习（按弱项抽题）</button>
           <span class="small">系统按当前学生的弱项知识点，从全库挑最该练的题。</span>
         </div>
         <div class="layout">
-          <section class="panel stack">
+          <section class="panel stack parent-only">
             <div>
               <h2>粘贴题目原文</h2>
               <label>题目内容（支持单题或阅读理解篇章多题）
@@ -372,7 +385,7 @@
               <div id="bankList" class="card"><div class="small">还没有采集的题目。</div></div>
             </div>
           </section>
-          <section class="panel stack">
+          <section class="panel stack parent-only">
             <div>
               <h2>结构化预览</h2>
               <div id="bankPreview" class="card"><div class="small">点「智能采集」或「AI 生成新题」后，这里会显示结果，确认无误后保存。</div></div>
@@ -428,6 +441,7 @@
         lastWeakPoints: [],
         smartResults: {},
         smartItems: [],
+        mode: 'parent',
       };
 
       const $ = (id) => document.getElementById(id);
@@ -1082,8 +1096,7 @@
               <div class="small">题目数：${items.length}　已核对：<b class="${allVerified ? 'ok' : ''}">${verifiedCount}/${items.length}</b>${allVerified ? ' <span class="tag ok">全部已核对</span>' : ''}</div>
               <div class="button-row" style="margin-top:8px;">
                 <button class="link" data-bank-practice="${e.id}">开始练习</button>
-                <button class="link" data-bank-edit="${e.id}">编辑</button>
-                <button class="link" data-bank-del="${e.id}">删除</button>
+                ${state.mode === 'child' ? '' : `<button class="link" data-bank-edit="${e.id}">编辑</button><button class="link" data-bank-del="${e.id}">删除</button>`}
               </div>
             </div>
           `;
@@ -1222,6 +1235,7 @@
           };
           const entry = (state.bankEntries || []).find((e) => e.id === entryId);
           if (entry) renderBankPractice(entry, data.weakPoints || state.lastWeakPoints || []);
+          if (state.mode === 'child') renderChildDashboard();
         } catch (error) {
           alert(error.message);
         }
@@ -1511,6 +1525,59 @@
       $('extractBankBtn').addEventListener('click', extractBank);
       $('generateBankBtn').addEventListener('click', generateBank);
       $('saveBankBtn').addEventListener('click', saveBankItem);
+
+      function applyMode(mode) {
+        state.mode = mode;
+        document.body.dataset.mode = mode;
+        $('roleParentBtn').classList.toggle('active', mode === 'parent');
+        $('roleChildBtn').classList.toggle('active', mode === 'child');
+        $('navBank').textContent = mode === 'child' ? '练习' : '题库';
+        if (mode === 'child') {
+          renderChildDashboard();
+          showView('bank');
+          loadBank();
+        } else {
+          showView('main');
+        }
+      }
+
+      async function renderChildDashboard() {
+        const body = $('childDashboardBody');
+        if (!state.studentId) {
+          body.innerHTML = '<div class="small">请先在「家长后台」选择学生。</div>';
+          return;
+        }
+        try {
+          const data = await api(`/api/v1/students/${state.studentId}`);
+          const wp = data.weakPoints || [];
+          const sp = data.strategyProfile || {};
+          const totalPractice = wp.reduce((s, w) => s + (w.practiceCount || 0), 0);
+          const totalCorrect = wp.reduce((s, w) => s + (w.correctCount || 0), 0);
+          const rate = totalPractice ? Math.round((totalCorrect / totalPractice) * 100) : 0;
+          const wpRows = wp.length
+            ? wp.map((w) => `
+              <div class="card" style="margin-top:8px; padding:10px;">
+                <div><strong>${escapeHtml(w.knowledgePoint)}</strong> · 已练 ${w.practiceCount} · 对 ${w.correctCount} · 错 ${w.wrongCount} · 正确率 ${w.practiceCount ? Math.round((w.correctCount / w.practiceCount) * 100) : 0}%</div>
+              </div>`).join('')
+            : '<div class="small">还没有练习记录，去「开始练习」吧！</div>';
+          body.innerHTML = `
+            <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:8px;">
+              <div class="card" style="padding:10px;"><strong>累计练习</strong><br>${totalPractice} 题</div>
+              <div class="card" style="padding:10px;"><strong>总正确率</strong><br>${rate}%</div>
+              <div class="card" style="padding:10px;"><strong>讲解风格</strong><br>${escapeHtml(sp.preferredExplanationStyle || '—')}</div>
+              <div class="card" style="padding:10px;"><strong>起始难度</strong><br>${escapeHtml(sp.preferredDifficultyStart || '—')}</div>
+            </div>
+            <h3 style="margin-top:8px;">薄弱知识点</h3>
+            ${wpRows}
+          `;
+        } catch (error) {
+          body.innerHTML = '<div class="small">加载进度失败。</div>';
+        }
+      }
+
+      $('roleParentBtn').addEventListener('click', () => applyMode('parent'));
+      $('roleChildBtn').addEventListener('click', () => applyMode('child'));
+      document.body.dataset.mode = state.mode;
 
       renderState();
       renderRuntimeStatus();

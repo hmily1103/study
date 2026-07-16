@@ -16,7 +16,7 @@ import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
 const app = express();
-const port = Number(process.env.PORT ?? 3000);
+const port = Number(process.env.PORT ?? 3010);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const publicDir = path.join(__dirname, '..', 'public');

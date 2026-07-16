@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   DifficultyLevel,
@@ -6,6 +9,14 @@ import {
   StudentStrategyProfile,
   WeakPointSnapshot,
 } from './strategy-engine/types.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const storeDataDir = path.join(__dirname, '..', '.local');
+const storePath = path.join(storeDataDir, 'store.json');
+function ensureStoreDir(): void {
+  if (!fs.existsSync(storeDataDir)) fs.mkdirSync(storeDataDir, { recursive: true });
+}
 
 export interface Student {
   id: string;
@@ -107,6 +118,10 @@ function createDefaultStrategyProfile(studentId: string): StudentStrategyProfile
 }
 
 class InMemoryDataStore {
+  constructor() {
+    this.hydrate();
+  }
+
   students = new Map<string, Student>();
   sessions = new Map<string, Session>();
   analyses = new Map<string, QuestionAnalysis>();
@@ -331,6 +346,56 @@ class InMemoryDataStore {
   getWeakPoints(studentId: string): WeakPointSnapshot[] {
     return (this.weakPoints.get(studentId) ?? []).sort((a, b) => b.wrongCount - a.wrongCount);
   }
+
+  private persist(): void {
+    ensureStoreDir();
+    const snapshot = {
+      sessions: [...this.sessions.values()],
+      analyses: [...this.analyses.values()],
+      practiceQuestions: [...this.practiceQuestions.values()],
+      practiceAttempts: [...this.practiceAttempts.entries()],
+      explanationEvents: [...this.explanationEvents.entries()],
+      weakPoints: [...this.weakPoints.entries()],
+      strategyProfiles: [...this.strategyProfiles.entries()],
+      strategyLogs: [...this.strategyLogs.entries()],
+      processedAttemptIds: [...this.processedAttemptIds],
+    };
+    try {
+      fs.writeFileSync(storePath, JSON.stringify(snapshot, null, 2), 'utf8');
+    } catch {
+      /* ignore write errors */
+    }
+  }
+
+  private hydrate(): void {
+    try {
+      if (!fs.existsSync(storePath)) return;
+      const snap = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+      this.sessions = new Map((snap.sessions ?? []).map((s: Session) => [s.id, s]));
+      this.analyses = new Map((snap.analyses ?? []).map((a: QuestionAnalysis) => [a.id, a]));
+      this.practiceQuestions = new Map((snap.practiceQuestions ?? []).map((q: PracticeQuestion) => [q.id, q]));
+      this.practiceAttempts = new Map(snap.practiceAttempts ?? []);
+      this.explanationEvents = new Map(snap.explanationEvents ?? []);
+      this.weakPoints = new Map(snap.weakPoints ?? []);
+      this.strategyProfiles = new Map(snap.strategyProfiles ?? []);
+      this.strategyLogs = new Map(snap.strategyLogs ?? []);
+      this.processedAttemptIds = new Set(snap.processedAttemptIds ?? []);
+    } catch {
+      /* ignore corrupt file */
+    }
+  }
 }
 
-export const store = new InMemoryDataStore();
+export const store: InMemoryDataStore = new Proxy(new InMemoryDataStore(), {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver);
+    if (typeof value === 'function') {
+      return (...args: unknown[]) => {
+        const result = (value as (...a: unknown[]) => unknown).apply(target, args);
+        target.persist();
+        return result;
+      };
+    }
+    return value;
+  },
+}) as unknown as InMemoryDataStore;
