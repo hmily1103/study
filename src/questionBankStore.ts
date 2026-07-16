@@ -19,6 +19,7 @@ export interface BankItem {
   options: BankOption[];
   correctOption: string;
   explanation: string;
+  verified?: boolean;
 }
 
 export interface QuestionBankEntry {

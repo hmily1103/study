@@ -149,6 +149,8 @@
         margin-right: 8px;
         margin-top: 8px;
       }
+      .tag.ok { background: #e8f6ec; color: #2f8a4e; }
+      .ok { color: #2f8a4e; font-weight: 600; }
       .small { font-size: 13px; color: var(--muted); }
       .hint-box {
         margin-top: 10px;
@@ -399,6 +401,15 @@
           </div>
           <div id="smartPracticeBody"><div class="small">点上方「智能选题练习」即可按弱项从全库抽题。</div></div>
         </section>
+
+        <!-- 题目审阅/编辑面板 -->
+        <section id="bankEditPanel" class="panel stack" style="display:none; margin-top:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <h2 style="margin:0;">审阅 / 编辑题目</h2>
+            <button id="closeBankEditBtn" class="secondary">收起</button>
+          </div>
+          <div id="bankEditBody"><div class="small">在上方题库条目点「编辑」即可逐题核对答案与解析。</div></div>
+        </section>
       </section>
 
     </div>
@@ -420,6 +431,9 @@
       };
 
       const $ = (id) => document.getElementById(id);
+      function escapeHtml(s) {
+        return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
 
       /* ---------- 视图切换 ---------- */
       function showView(name) {
@@ -1057,17 +1071,23 @@
             $('bankList').innerHTML = '<div class="small">还没有采集的题目。</div>';
             return;
           }
-          $('bankList').innerHTML = entries.slice().reverse().map((e) => `
+          $('bankList').innerHTML = entries.slice().reverse().map((e) => {
+            const items = e.items || [];
+            const verifiedCount = items.filter((it) => it.verified).length;
+            const allVerified = items.length > 0 && verifiedCount === items.length;
+            return `
             <div class="card" style="margin-top:10px;">
               <div><strong>${e.title || e.questionType || '未命名'}</strong> · ${e.questionType || '—'} · ${e.difficulty || '—'}</div>
               <div class="small">${(e.knowledgePoints || []).join('、') || '—'}</div>
-              <div class="small">题目数：${e.items ? e.items.length : 0}</div>
+              <div class="small">题目数：${items.length}　已核对：<b class="${allVerified ? 'ok' : ''}">${verifiedCount}/${items.length}</b>${allVerified ? ' <span class="tag ok">全部已核对</span>' : ''}</div>
               <div class="button-row" style="margin-top:8px;">
                 <button class="link" data-bank-practice="${e.id}">开始练习</button>
+                <button class="link" data-bank-edit="${e.id}">编辑</button>
                 <button class="link" data-bank-del="${e.id}">删除</button>
               </div>
             </div>
-          `).join('');
+          `;
+          }).join('');
           document.querySelectorAll('[data-bank-del]').forEach((btn) => {
             btn.addEventListener('click', async () => {
               if (!confirm('确定删除该题库条目？')) return;
@@ -1077,6 +1097,9 @@
           });
           document.querySelectorAll('[data-bank-practice]').forEach((btn) => {
             btn.addEventListener('click', () => openBankPractice(btn.dataset.bankPractice));
+          });
+          document.querySelectorAll('[data-bank-edit]').forEach((btn) => {
+            btn.addEventListener('click', () => openBankEdit(btn.dataset.bankEdit));
           });
         } catch (error) {
           /* ignore */
@@ -1242,6 +1265,105 @@
       $('closeBankPracticeBtn')?.addEventListener('click', () => {
         $('bankPracticePanel').style.display = 'none';
       });
+
+      $('closeBankEditBtn')?.addEventListener('click', () => {
+        $('bankEditPanel').style.display = 'none';
+      });
+
+      async function openBankEdit(entryId) {
+        const entry = (state.bankEntries || []).find((e) => e.id === entryId);
+        if (!entry) return;
+        const diffOptions = ['basic', 'medium', 'advanced']
+          .map((d) => `<option value="${d}" ${entry.difficulty === d ? 'selected' : ''}>${d === 'basic' ? '基础' : d === 'medium' ? '中等' : '进阶'}</option>`)
+          .join('');
+        const itemHtml = (entry.items || []).map((it, i) => {
+          const optInputs = (it.options || []).map((o) => `
+            <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+              <span class="small" style="width:20px;">${o.label || ''}</span>
+              <input data-opt="${it.id}:${o.label}" value="${escapeHtml(o.text)}" style="flex:1;" placeholder="选项内容" />
+            </div>`).join('');
+          const correctOpts = (it.options || []).map((o) => `<option value="${o.label}" ${it.correctOption === o.label ? 'selected' : ''}>${o.label || '?'}</option>`).join('');
+          return `
+            <div class="card" style="margin-top:12px;" data-item-id="${it.id}">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <strong>第 ${i + 1} 题</strong>
+                <label class="small"><input type="checkbox" data-verified="${it.id}" ${it.verified ? 'checked' : ''} /> 已核对</label>
+              </div>
+              <label style="margin-top:6px; display:block;">题干
+                <textarea data-stem="${it.id}" style="min-height:54px;">${escapeHtml(it.stem || '')}</textarea>
+              </label>
+              <div style="margin-top:6px;">选项</div>
+              ${optInputs}
+              <label class="small" style="margin-top:6px; display:inline-block;">正确答案
+                <select data-correct="${it.id}">${correctOpts || '<option value="">—</option>'}</select>
+              </label>
+              <label style="margin-top:6px; display:block;">解析
+                <textarea data-expl="${it.id}" style="min-height:46px;">${escapeHtml(it.explanation || '')}</textarea>
+              </label>
+            </div>`;
+        }).join('');
+        $('bankEditBody').innerHTML = `
+          <label>标题<input id="editTitle" value="${escapeHtml(entry.title || '')}" /></label>
+          <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px;">
+            <label class="small">题型<input id="editType" value="${escapeHtml(entry.questionType || '')}" placeholder="如 阅读理解" /></label>
+            <label class="small">难度<select id="editDiff">${diffOptions}</select></label>
+          </div>
+          <label style="margin-top:8px; display:block;">知识点（逗号或顿号分隔）
+            <input id="editKp" value="${escapeHtml((entry.knowledgePoints || []).join('、'))}" />
+          </label>
+          <label style="margin-top:8px; display:block;">篇章正文（可选）
+            <textarea id="editPassage" style="min-height:90px;">${escapeHtml(entry.passage || '')}</textarea>
+          </label>
+          <h3 style="margin-top:14px;">题目（${entry.items ? entry.items.length : 0} 道）</h3>
+          ${itemHtml}
+          <div class="button-row" style="margin-top:14px;">
+            <button id="saveBankEditBtn">保存修改</button>
+            <span id="bankEditStatus" class="status"></span>
+          </div>
+        `;
+        $('bankEditPanel').style.display = 'block';
+        $('bankEditPanel').scrollIntoView({ behavior: 'smooth' });
+        $('saveBankEditBtn')?.addEventListener('click', () => saveBankEdit(entry));
+      }
+
+      async function saveBankEdit(entry) {
+        const status = $('bankEditStatus');
+        const items = (entry.items || []).map((it) => {
+          const options = (it.options || []).map((o) => ({
+            label: o.label,
+            text: (document.querySelector(`[data-opt="${it.id}:${o.label}"]`)?.value || '').trim(),
+          }));
+          return {
+            id: it.id,
+            stem: (document.querySelector(`[data-stem="${it.id}"]`)?.value || '').trim(),
+            options,
+            correctOption: document.querySelector(`[data-correct="${it.id}"]`)?.value || '',
+            explanation: (document.querySelector(`[data-expl="${it.id}"]`)?.value || '').trim(),
+            verified: !!document.querySelector(`[data-verified="${it.id}"]`)?.checked,
+          };
+        });
+        const body = {
+          title: $('editTitle').value.trim(),
+          questionType: $('editType').value.trim(),
+          difficulty: $('editDiff').value,
+          knowledgePoints: $('editKp').value.split(/[，,、]/).map((s) => s.trim()).filter(Boolean),
+          passage: $('editPassage').value.trim(),
+          items,
+        };
+        try {
+          await api(`/api/v1/question-bank/${entry.id}`, 'PUT', body);
+          status.textContent = '已保存 ✓';
+          status.className = 'status info';
+          status.style.display = 'inline-block';
+          await loadBank();
+          setTimeout(() => { $('bankEditPanel').style.display = 'none'; }, 900);
+        } catch (err) {
+          status.textContent = '保存失败：' + err.message;
+          status.className = 'status';
+          status.style.display = 'inline-block';
+          status.style.color = '#c0392b';
+        }
+      }
 
       /* ---------- 智能选题练习（按弱项抽题） ---------- */
       async function startSmartPractice() {

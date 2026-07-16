@@ -11,7 +11,7 @@ import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } fro
 import { defaultStudentMemory } from './studentMemory.js';
 import { deleteStudent, loadStudents, upsertStudent } from './localStudentStore.js';
 import type { PersistedStudent } from './localStudentStore.js';
-import { deleteBankEntry, loadBank, upsertBankEntry, type QuestionBankEntry } from './questionBankStore.js';
+import { deleteBankEntry, loadBank, upsertBankEntry, type BankOption, type QuestionBankEntry } from './questionBankStore.js';
 import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
@@ -334,6 +334,56 @@ app.post('/api/v1/question-bank', (req, res) => {
 app.delete('/api/v1/question-bank/:id', (req, res) => {
   const list = deleteBankEntry(req.params.id);
   res.json(ok({ count: list.length }));
+});
+
+app.put('/api/v1/question-bank/:id', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const existing = loadBank().find((e) => e.id === req.params.id);
+    if (!existing) {
+      return res.status(404).json({ code: 1, message: '题库条目不存在', data: null });
+    }
+    const parseOptions = (opts: unknown): BankOption[] =>
+      Array.isArray(opts)
+        ? opts.map((o: unknown) => {
+            if (typeof o === 'string') {
+              const m = o.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+              return m ? { label: m[1].toUpperCase(), text: m[2].trim() } : { label: '', text: String(o).trim() };
+            }
+            const ro = o as Record<string, unknown>;
+            return { label: String(ro.label ?? '').toUpperCase(), text: String(ro.text ?? '').trim() };
+          })
+        : [];
+    const entry: QuestionBankEntry = {
+      id: req.params.id,
+      title: String(body.title ?? existing.title ?? '').trim(),
+      questionType: String(body.questionType ?? existing.questionType ?? '').trim(),
+      difficulty:
+        body.difficulty === 'medium' || body.difficulty === 'advanced'
+          ? (body.difficulty as 'medium' | 'advanced')
+          : (existing.difficulty ?? 'basic'),
+      knowledgePoints: Array.isArray(body.knowledgePoints)
+        ? body.knowledgePoints.map(String)
+        : existing.knowledgePoints ?? [],
+      passage: body.passage !== undefined ? String(body.passage).trim() : existing.passage ?? '',
+      items: Array.isArray(body.items)
+        ? body.items.map((it: Record<string, unknown>) => ({
+            id: String(it.id ?? '').trim() || randomUUID(),
+            stem: String(it.stem ?? '').trim(),
+            options: parseOptions(it.options),
+            correctOption: String(it.correctOption ?? '').trim().toUpperCase(),
+            explanation: String(it.explanation ?? '').trim(),
+            verified: !!it.verified,
+          }))
+        : existing.items,
+      rawText: body.rawText !== undefined ? String(body.rawText).trim() : existing.rawText ?? '',
+      createdAt: existing.createdAt,
+    };
+    const list = upsertBankEntry(entry);
+    res.json(ok({ entry, count: list.length }));
+  } catch (error) {
+    res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '保存失败', data: null });
+  }
 });
 
 /* ---------- 从库选题练习 ---------- */
