@@ -435,6 +435,111 @@ app.post('/api/v1/bank-practice/evaluate', (req, res) => {
   );
 });
 
+/* ---------- 智能选题（按弱项抽题） ---------- */
+app.post('/api/v1/bank-practice/smart-select', (req, res) => {
+  const { studentId, count } = req.body ?? {};
+  if (!store.getStudent(studentId)) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const entries = loadBank();
+  const weakPoints = store.getWeakPoints(studentId);
+
+  // 知识点弱度评分：正确率越低、练得越多，权重越高
+  const weakScore = new Map<string, number>();
+  for (const w of weakPoints) {
+    const pc = w.practiceCount || 0;
+    let s = 0.4;
+    if (pc > 0) {
+      const rate = w.correctCount / pc;
+      s = 1 - rate;
+      s += Math.min(pc, 10) * 0.03;
+    }
+    weakScore.set(w.knowledgePoint, s);
+  }
+
+  // 展开全库所有题目
+  const pool: Array<{ entryId: string; entryTitle: string; difficulty: string; knowledgePoints: string[]; item: any }> = [];
+  for (const e of entries) {
+    const kps = e.knowledgePoints.length ? e.knowledgePoints : ['未分类'];
+    for (const it of e.items || []) {
+      pool.push({ entryId: e.id, entryTitle: e.title || e.questionType || '未命名', difficulty: e.difficulty || 'basic', knowledgePoints: kps, item: it });
+    }
+  }
+
+  if (!pool.length) {
+    res.json(ok({ selected: [], reason: '题库为空，先去采集或生成一些题目。' }));
+    return;
+  }
+
+  // 每题打分：命中弱项知识点则累加弱度分；无弱项命中给低基础分
+  const scored = pool.map((p) => {
+    let score = 0;
+    for (const kp of p.knowledgePoints) {
+      if (weakScore.has(kp)) score += weakScore.get(kp)!;
+    }
+    if (score === 0) score = 0.08;
+    return { ...p, score: score + Math.random() * 0.001 };
+  });
+  scored.sort((a, b) => b.score - a.score);
+
+  const take = Math.max(1, Math.min(Number(count) || 10, scored.length));
+  const selected = scored.slice(0, take).map((p) => ({
+    entryId: p.entryId,
+    entryTitle: p.entryTitle,
+    difficulty: p.difficulty,
+    knowledgePoints: p.knowledgePoints,
+    item: { id: p.item.id, stem: p.item.stem, options: p.item.options },
+  }));
+
+  res.json(ok({ selected, reason: '已优先抽取当前弱项知识点对应的题目。', weakPoints }));
+});
+
+app.post('/api/v1/bank-practice/smart-evaluate', (req, res) => {
+  const { studentId, results } = req.body ?? {};
+  const student = store.getStudent(studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const attempts = Array.isArray(results)
+    ? results
+        .filter((r) => r && typeof r.isCorrect === 'boolean')
+        .map((r) => ({
+          result: r.isCorrect ? ('correct' as const) : ('incorrect' as const),
+          difficulty: (r.difficulty === 'medium' || r.difficulty === 'advanced' ? r.difficulty : 'basic') as DifficultyLevel,
+        }))
+    : [];
+  if (!attempts.length) {
+    res.status(400).json({ code: 400, message: '还没有作答记录，无法评估策略', data: null });
+    return;
+  }
+  const previous = store.getStrategyProfile(studentId);
+  const allWeak = store.getWeakPoints(studentId);
+  const weakPoint = allWeak.slice().sort((a, b) => (b.wrongCount || 0) - (a.wrongCount || 0))[0];
+  const decision = evaluateStrategyUpdate({ profile: previous, events: [], attempts, weakPoint });
+  const nextProfile: StudentStrategyProfile = {
+    studentId,
+    preferredExplanationStyle: decision.preferredExplanationStyle,
+    preferredDifficultyStart: decision.preferredDifficultyStart,
+    hintToleranceLevel: decision.hintToleranceLevel,
+    fullSolutionDependencyScore: decision.fullSolutionDependencyScore,
+    hintAbsorptionScore: decision.hintAbsorptionScore,
+    difficultyReadinessScore: decision.difficultyReadinessScore,
+    practiceConfidenceLevel: previous.practiceConfidenceLevel,
+  };
+  store.saveStrategyProfile(nextProfile);
+  store.addStrategyLog({
+    id: randomUUID(),
+    studentId,
+    previousStrategy: previous,
+    newStrategy: nextProfile,
+    triggerReason: decision.reasons.join('；') || '根据智能选题练习表现保持原策略',
+    createdAt: new Date().toISOString(),
+  });
+  res.json(ok({ previousStrategy: previous, updatedStrategy: nextProfile, reasons: decision.reasons, weakPoints: store.getWeakPoints(studentId) }));
+});
+
 app.post('/api/v1/explanation-events', (req, res) => {
   const { sessionId, analysisId, studentId, eventType, eventValue } = req.body ?? {};
   const analysis = store.getAnalysis(analysisId);

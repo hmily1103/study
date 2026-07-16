@@ -349,6 +349,10 @@
       <!-- ============ 视图四：题库采集 + 练习模块 ============ -->
       <section id="view-bank" class="view">
         <p class="subhead">两种用法：① <b>智能采集</b>——把网上搜来的完整题贴进来，系统抽取并结构化存库；② <b>AI 生成新题</b>——只贴一段材料（阅读篇章 / 知识点 / 一道例题），系统基于它<b>原创出新题</b>存库，不用你每道都从网上找。存好之后，点条目上的「开始练习」就能直接拿库里的题做练习，作答结果会沉淀到策略引擎的弱项统计里。题库数据保存在本项目 <code>.local/question-bank.json</code>。</p>
+        <div class="button-row" style="margin:14px 0 4px;">
+          <button id="smartPracticeBtn">智能选题练习（按弱项抽题）</button>
+          <span class="small">系统按当前学生的弱项知识点，从全库挑最该练的题。</span>
+        </div>
         <div class="layout">
           <section class="panel stack">
             <div>
@@ -386,6 +390,15 @@
           </div>
           <div id="bankPracticeBody"><div class="small">在上方题库条目点「开始练习」即可进入。</div></div>
         </section>
+
+        <!-- 智能选题练习面板 -->
+        <section id="smartPracticePanel" class="panel stack" style="display:none; margin-top:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <h2 style="margin:0;">智能选题练习</h2>
+            <button id="closeSmartPracticeBtn" class="secondary">收起练习</button>
+          </div>
+          <div id="smartPracticeBody"><div class="small">点上方「智能选题练习」即可按弱项从全库抽题。</div></div>
+        </section>
       </section>
 
     </div>
@@ -402,6 +415,8 @@
         studentList: [],
         bankEntries: [],
         lastWeakPoints: [],
+        smartResults: {},
+        smartItems: [],
       };
 
       const $ = (id) => document.getElementById(id);
@@ -1226,6 +1241,149 @@
 
       $('closeBankPracticeBtn')?.addEventListener('click', () => {
         $('bankPracticePanel').style.display = 'none';
+      });
+
+      /* ---------- 智能选题练习（按弱项抽题） ---------- */
+      async function startSmartPractice() {
+        if (!state.studentId) {
+          alert('请先在主页「当前学生」里选一个学生，系统才知道该针对谁的弱项抽题。');
+          showView('main');
+          return;
+        }
+        try {
+          const data = await api('/api/v1/bank-practice/smart-select', 'POST', { studentId: state.studentId, count: 10 });
+          if (!data.selected || !data.selected.length) {
+            alert(data.reason || '题库为空，先去采集或生成一些题目。');
+            return;
+          }
+          state.smartItems = data.selected;
+          state.smartResults = {};
+          renderSmartPractice();
+          $('smartPracticePanel').style.display = 'block';
+          $('smartPracticePanel').scrollIntoView({ behavior: 'smooth' });
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      function renderSmartPractice() {
+        const items = state.smartItems || [];
+        const results = state.smartResults;
+        const answeredCount = items.filter((it) => results[it.item.id]).length;
+        const correctCount = items.filter((it) => results[it.item.id] && results[it.item.id].isCorrect).length;
+
+        const itemsHtml = items.map((it, i) => {
+          const item = it.item;
+          const result = results[item.id];
+          const optionsHtml = (item.options || []).map((o) => {
+            let cls = 'option-btn';
+            if (result) {
+              if (o.label === result.correctOption) cls += ' correct';
+              if (o.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
+            }
+            return `<button class="${cls}" data-smart-entry="${it.entryId}" data-smart-q="${item.id}" data-option="${o.label}" ${result ? 'disabled' : ''}>${o.label}. ${o.text}</button>`;
+          }).join('');
+          const feedbackHtml = result ? `
+            <div class="result-box">
+              <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
+              <div>你的答案：${result.selectedOption}</div>
+              <div>正确答案：${result.correctOption}</div>
+              <div>讲解：${result.explanation}</div>
+            </div>
+          ` : '';
+          return `
+            <div class="card" style="margin-top:10px;">
+              <div class="small">来自：${it.entryTitle} · ${(it.knowledgePoints || []).map((k) => `<span class="tag">${k}</span>`).join('') || '未分类'}</div>
+              <div style="margin-top:6px;"><strong>${i + 1}. ${item.stem}</strong></div>
+              <div class="stack" style="margin-top:10px;">${optionsHtml}</div>
+              ${feedbackHtml}
+            </div>
+          `;
+        }).join('');
+
+        $('smartPracticeBody').innerHTML = `
+          <div class="small">系统已按当前学生的弱项知识点，从全库抽出 <strong>${items.length}</strong> 道最该练的题。本轮已答：${answeredCount}　答对：${correctCount}</div>
+          <div class="stack" style="margin-top:12px;">${itemsHtml}</div>
+          <div class="button-row" style="margin-top:12px;">
+            <button id="resetSmartPracticeBtn" class="secondary">重做本题组</button>
+            <button id="smartEvaluateBtn" ${answeredCount ? '' : 'disabled'}>更新策略画像</button>
+          </div>
+          <div id="smartStrategyBox" class="card" style="margin-top:12px; display:none;"></div>
+        `;
+
+        document.querySelectorAll('[data-smart-q]').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            const t = e.currentTarget;
+            await submitSmartAnswer(t.dataset.smartEntry, t.dataset.smartQ, t.dataset.option);
+          });
+        });
+        $('resetSmartPracticeBtn')?.addEventListener('click', () => {
+          state.smartResults = {};
+          renderSmartPractice();
+        });
+        $('smartEvaluateBtn')?.addEventListener('click', () => evaluateSmartStrategy());
+      }
+
+      async function submitSmartAnswer(entryId, itemId, option) {
+        try {
+          const data = await api('/api/v1/bank-practice/attempt', 'POST', {
+            studentId: state.studentId,
+            entryId,
+            itemId,
+            selectedOption: option,
+            confidenceLevel: 'medium',
+          });
+          state.smartResults[itemId] = {
+            selectedOption: data.selectedOption,
+            correctOption: data.correctOption,
+            isCorrect: data.isCorrect,
+            explanation: data.explanation,
+          };
+          renderSmartPractice();
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      async function evaluateSmartStrategy() {
+        const results = (state.smartItems || [])
+          .filter((it) => state.smartResults[it.item.id])
+          .map((it) => ({
+            isCorrect: state.smartResults[it.item.id].isCorrect,
+            difficulty: it.difficulty,
+            knowledgePoint: (it.knowledgePoints[0] || '未分类'),
+          }));
+        if (!results.length) {
+          alert('请先至少作答一道题再更新策略画像');
+          return;
+        }
+        try {
+          const data = await api('/api/v1/bank-practice/smart-evaluate', 'POST', {
+            studentId: state.studentId,
+            results,
+          });
+          const s = data.updatedStrategy;
+          const box = $('smartStrategyBox');
+          box.style.display = 'block';
+          box.innerHTML = `
+            <h3>策略画像已更新</h3>
+            <div><strong>讲解风格：</strong>${s.preferredExplanationStyle}</div>
+            <div><strong>起始难度：</strong>${s.preferredDifficultyStart}</div>
+            <div><strong>提示容忍度：</strong>${s.hintToleranceLevel}</div>
+            <div><strong>完整解析依赖分：</strong>${s.fullSolutionDependencyScore}</div>
+            <div><strong>提示吸收分：</strong>${s.hintAbsorptionScore}</div>
+            <div><strong>难度承受分：</strong>${s.difficultyReadinessScore}</div>
+            <p><strong>变化原因：</strong></p>
+            <ul class="list">${(data.reasons || []).map((x) => `<li>${x}</li>`).join('') || '<li>本轮保持原策略</li>'}</ul>
+          `;
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      $('smartPracticeBtn').addEventListener('click', startSmartPractice);
+      $('closeSmartPracticeBtn')?.addEventListener('click', () => {
+        $('smartPracticePanel').style.display = 'none';
       });
 
       $('extractBankBtn').addEventListener('click', extractBank);
