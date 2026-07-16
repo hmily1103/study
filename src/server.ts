@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 
-import { generatePracticeSet } from './analysisMock.js';
-import { analyzeQuestion, extractQuestionBank, getAnalysisRuntimeStatus } from './analysisService.js';
+import { analyzeQuestion, extractQuestionBank, generatePracticeQuestions, getAnalysisRuntimeStatus } from './analysisService.js';
 import { store } from './dataStore.js';
 import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
@@ -347,60 +346,65 @@ app.post('/api/v1/explanation-events', (req, res) => {
   res.json(ok({ recorded: true }));
 });
 
-app.post('/api/v1/practice-questions/generate', (req, res) => {
-  const { analysisId, studentId } = req.body ?? {};
-  const analysis = store.getAnalysis(analysisId);
+app.post('/api/v1/practice-questions/generate', async (req, res) => {
+  try {
+    const { analysisId, studentId } = req.body ?? {};
+    const analysis = store.getAnalysis(analysisId);
 
-  if (!analysis || analysis.studentId !== studentId) {
-    res.status(404).json(notFound('analysis not found'));
-    return;
-  }
+    if (!analysis || analysis.studentId !== studentId) {
+      res.status(404).json(notFound('analysis not found'));
+      return;
+    }
 
-  const strategy = store.getStrategyProfile(studentId);
-  const weakPoint = store.getWeakPoints(studentId).find((item) => item.knowledgePoint === analysis.knowledgePoints[0]);
-  const seenPrompts = store.getSeenQuestionPrompts(studentId, analysisId);
-  const prioritizeBasics = Boolean(weakPoint && weakPoint.wrongCount >= weakPoint.correctCount && weakPoint.practiceCount >= 2);
+    const strategy = store.getStrategyProfile(studentId);
+    const weakPoint = store.getWeakPoints(studentId).find((item) => item.knowledgePoint === analysis.knowledgePoints[0]);
+    const seenPrompts = store.getSeenQuestionPrompts(studentId, analysisId);
+    const prioritizeBasics = Boolean(weakPoint && weakPoint.wrongCount >= weakPoint.correctCount && weakPoint.practiceCount >= 2);
 
-  const selectedQuestions = generatePracticeSet(analysis.knowledgePoints, {
-    preferredStart: strategy.preferredDifficultyStart,
-    seenPrompts,
-    targetCount: 3,
-    prioritizeBasics,
-  });
+    const selectedQuestions = await generatePracticeQuestions({
+      questionType: analysis.questionType,
+      knowledgePoints: analysis.knowledgePoints,
+      originalQuestionText: analysis.originalQuestionText ?? '',
+      targetCount: 3,
+    });
 
-  const created = store.createPracticeQuestions({
-    analysisId,
-    studentId,
-    questions: selectedQuestions.map((question) => ({
-      questionText: question.prompt,
-      prompt: question.prompt,
-      options: question.options,
-      correctOption: question.correctOption,
-      difficulty: question.difficulty,
-      variantType: question.variantType,
-      answerReference: question.answerReference,
-      explanation: question.explanation,
-    })),
-  });
-
-  res.json(
-    ok({
-      sessionStage: 'practice_generated',
-      strategyUsed: strategy,
-      selectionMeta: {
-        prioritizeBasics,
-        seenPromptCount: seenPrompts.length,
-      },
-      questions: created.map((question) => ({
-        practiceQuestionId: question.id,
+    const created = store.createPracticeQuestions({
+      analysisId,
+      studentId,
+      questions: selectedQuestions.map((question) => ({
+        questionText: question.prompt,
         prompt: question.prompt,
-        questionText: question.questionText,
         options: question.options,
+        correctOption: question.correctOption,
         difficulty: question.difficulty,
         variantType: question.variantType,
+        answerReference: question.answerReference,
+        explanation: question.explanation,
       })),
-    }),
-  );
+    });
+
+    res.json(
+      ok({
+        sessionStage: 'practice_generated',
+        strategyUsed: strategy,
+        selectionMeta: {
+          prioritizeBasics,
+          seenPromptCount: seenPrompts.length,
+          generatedBy: 'llm',
+        },
+        questions: created.map((question) => ({
+          practiceQuestionId: question.id,
+          prompt: question.prompt,
+          questionText: question.questionText,
+          options: question.options,
+          difficulty: question.difficulty,
+          variantType: question.variantType,
+        })),
+      }),
+    );
+  } catch (error) {
+    res.status(500).json({ code: 1, message: error instanceof Error ? error.message : '生成练习失败', data: null });
+  }
 });
 
 app.post('/api/v1/practice-attempts', (req, res) => {

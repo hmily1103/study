@@ -1,7 +1,8 @@
-import { analyzeQuestion as analyzeQuestionMock } from './analysisMock.js';
+import { analyzeQuestion as analyzeQuestionMock, generatePracticeSet, type PracticeSeed } from './analysisMock.js';
 import { getMaskedApiKey, loadLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
+import { PracticeQuestionOption } from './dataStore.js';
 
 export interface AnalysisResult {
   questionType: string;
@@ -398,4 +399,140 @@ export async function extractQuestionBank(rawText: string): Promise<ExtractedQue
     throw new Error('未配置大模型，无法智能采集题库。请先到「大模型配置」页填写 API Key。');
   }
   return requestExtract(config.provider, config.apiKey, config.model, rawText);
+}
+
+export interface PracticeGenerationParams {
+  questionType: string;
+  knowledgePoints: string[];
+  originalQuestionText: string;
+  targetCount?: number;
+}
+
+function normalizePracticeOption(raw: unknown): PracticeQuestionOption | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  let label = String(r.label ?? '').trim().toUpperCase();
+  let text = String(r.text ?? '').trim();
+  const m = text.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+  if (!label && m) {
+    label = m[1].toUpperCase();
+    text = m[2].trim();
+  }
+  if (!['A', 'B', 'C', 'D'].includes(label)) return null;
+  return { label: label as 'A' | 'B' | 'C' | 'D', text };
+}
+
+function normalizePracticeItem(raw: unknown): PracticeSeed | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const prompt = String(r.prompt ?? r.stem ?? '').trim();
+  if (!prompt) return null;
+  const rawOptions = Array.isArray(r.options) ? r.options : [];
+  const options: PracticeQuestionOption[] = rawOptions
+    .map(normalizePracticeOption)
+    .filter((o): o is PracticeQuestionOption => o !== null);
+  if (options.length < 2) return null;
+  let correctOption = String(r.correctOption ?? '').trim().toUpperCase();
+  if (!['A', 'B', 'C', 'D'].includes(correctOption)) {
+    const ref = String(r.answerReference ?? r.explanation ?? '');
+    const m = ref.match(/\b([A-D])\b/);
+    correctOption = m ? m[1] : options[0].label;
+  }
+  return {
+    prompt,
+    options,
+    correctOption: correctOption as 'A' | 'B' | 'C' | 'D',
+    difficulty: normalizeDifficulty(r.difficulty),
+    variantType: 'similar',
+    answerReference: String(r.answerReference ?? `${correctOption}.`).trim(),
+    explanation: String(r.explanation ?? '').trim(),
+  };
+}
+
+function buildPracticePrompt(originalQuestionText: string, questionType: string, knowledgePoints: string[], targetCount: number): string {
+  return [
+    '你是初中英语陪练老师，要基于学生刚做过的题，现场出一组同类型、同主题的配套练习题。',
+    '要求：',
+    `1. 题型必须与学生原题一致（本次题型：${questionType}）。`,
+    `2. 知识点围绕：${knowledgePoints.join('、') || '相关基础知识点'}。`,
+    '3. 如果是阅读理解，请基于下面的原文材料，再出几道紧扣原文细节/主旨的单选题（不要重复原文已给的题目）。',
+    '4. 如果是语法/词汇题，请出同知识点的新题。',
+    `5. 共出 ${targetCount} 道，每题 4 个选项（A/B/C/D），并给出正确选项字母与解析。`,
+    '',
+    '只返回合法 JSON，不要任何 Markdown 或多余文字。结构如下：',
+    '{',
+    '  "practiceQuestions": [',
+    '    {',
+    '      "prompt": "题干（不含选项文字）",',
+    '      "options": [{"label":"A","text":"选项文本"},{"label":"B","text":"选项文本"},{"label":"C","text":"选项文本"},{"label":"D","text":"选项文本"}],',
+    '      "correctOption": "正确选项字母，如 B",',
+    '      "difficulty": "basic 或 medium 或 advanced",',
+    '      "explanation": "这道题的答案与解析"',
+    '    }',
+    '  ]',
+    '}',
+    '',
+    '学生原题/材料如下：',
+    originalQuestionText || '（无原文）',
+  ].join('\n');
+}
+
+async function requestPracticeGeneration(provider: string, apiKey: string, model: string, params: PracticeGenerationParams): Promise<PracticeSeed[]> {
+  const url =
+    provider === 'deepseek'
+      ? 'https://api.deepseek.com/v1/chat/completions'
+      : 'https://api.openai.com/v1/chat/completions';
+  const targetCount = params.targetCount ?? 3;
+  const systemText = '你是中考英语题库出题助手。根据用户提供的原题和题型，生成同类型同主题的配套练习题。只返回合法 JSON，不要任何 Markdown 或多余文字。';
+
+  const callOnce = async (): Promise<PracticeSeed[]> => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: systemText },
+          { role: 'user', content: buildPracticePrompt(params.originalQuestionText, params.questionType, params.knowledgePoints, targetCount) },
+        ],
+        response_format: { type: 'json_object' },
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`practice generation request failed: ${response.status}`);
+    }
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = payload.choices?.[0]?.message?.content;
+    if (!text) throw new Error('practice generation response did not include content');
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const items = Array.isArray(parsed.practiceQuestions) ? (parsed.practiceQuestions as unknown[]) : [];
+    return items.map(normalizePracticeItem).filter((s): s is PracticeSeed => s !== null);
+  };
+
+  let seeds = await callOnce();
+  if (seeds.length === 0) {
+    seeds = await callOnce(); // DeepSeek 偶发漏填，重试一次兜底
+  }
+  return seeds;
+}
+
+export async function generatePracticeQuestions(params: PracticeGenerationParams): Promise<PracticeSeed[]> {
+  const config = getRuntimeConfig();
+  try {
+    if (config.provider && config.apiKey && config.model) {
+      const seeds = await requestPracticeGeneration(config.provider, config.apiKey, config.model, params);
+      if (seeds.length > 0) return seeds;
+      throw new Error('LLM returned no usable practice questions');
+    }
+    throw new Error('LLM runtime config is missing');
+  } catch (error) {
+    console.warn('Falling back to mock practice generation:', error);
+    return generatePracticeSet(params.knowledgePoints, { targetCount: params.targetCount ?? 3 });
+  }
 }
