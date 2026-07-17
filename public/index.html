@@ -356,7 +356,7 @@
 
       <!-- ============ 视图二：学生信息模块 ============ -->
       <section id="view-student" class="view parent-only">
-        <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。保存后会本地持久化，主页只需从下拉里选人即可。默认面向辽宁中考英语。</p>
+        <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。保存后会本地持久化，主页只需从下拉里选人即可。默认面向辽宁初中/中考英语，可按学生实际年级调整，之后生成的题目会自动贴合该学段。</p>
         <section class="panel stack single">
           <div>
             <h2>学生档案</h2>
@@ -370,6 +370,27 @@
               <label>目标分数<input id="targetScore" type="number" value="105" /></label>
             </div>
             <div class="grid-2">
+              <label>年级 / 学段
+                <select id="studentGrade">
+                  <option value="小学三年级">小学三年级</option>
+                  <option value="小学四年级">小学四年级</option>
+                  <option value="小学五年级">小学五年级</option>
+                  <option value="小学六年级">小学六年级</option>
+                  <option value="初一">初一</option>
+                  <option value="初二">初二</option>
+                  <option value="初三">初三</option>
+                  <option value="中考">中考</option>
+                  <option value="高一">高一</option>
+                  <option value="高二">高二</option>
+                  <option value="高三">高三</option>
+                  <option value="高考">高考</option>
+                </select>
+              </label>
+              <label>教材版本
+                <input id="textbookVersion" placeholder="如 人教版 / 辽师大版（选填）" />
+              </label>
+            </div>
+            <div class="grid-2">
               <label>每日学习分钟<input id="dailyStudyMinutes" type="number" value="45" /></label>
               <label>英语水平
                 <select id="englishLevel">
@@ -379,7 +400,7 @@
                 </select>
               </label>
             </div>
-            <div class="small">地区 / 年级固定为：辽宁 · 初三 · 中考英语（已记住，无需填写）</div>
+            <div class="small">地区默认辽宁；改年级后，之后「AI 生成新题」会自动贴合该学段的难度、词汇与话题。</div>
             <div class="button-row" style="margin-top: 12px;">
               <button id="saveStudentBtn">保存并选择该学生</button>
               <button id="deleteStudentBtn" class="secondary">删除选中学生</button>
@@ -1361,6 +1382,8 @@
         $('studentName').value = s.name || '小林';
         $('targetScore').value = String(s.targetScore ?? 105);
         $('dailyStudyMinutes').value = String(s.dailyStudyMinutes ?? 45);
+        $('studentGrade').value = s.grade || s.gradeStage || '初三';
+        $('textbookVersion').value = s.textbookVersion || '';
         if (s.englishLevel) $('englishLevel').value = s.englishLevel;
       }
 
@@ -1392,8 +1415,10 @@
           $('studentName').value = '小林';
           $('targetScore').value = '105';
           $('dailyStudyMinutes').value = '45';
+          $('studentGrade').value = '初三';
+          $('textbookVersion').value = '';
           $('englishLevel').value = '一般';
-          setStatus('已切换为新建学生，默认辽宁中考英语。');
+          setStatus('已切换为新建学生，默认辽宁初中/中考英语。');
           return;
         }
         selectStudentById(id);
@@ -1406,6 +1431,9 @@
             name: $('studentName').value,
             targetScore: Number($('targetScore').value),
             dailyStudyMinutes: Number($('dailyStudyMinutes').value),
+            grade: $('studentGrade').value,
+            gradeStage: $('studentGrade').value,
+            textbookVersion: $('textbookVersion').value,
             englishLevel: $('englishLevel').value,
           };
           if (id) {

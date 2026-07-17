@@ -137,6 +137,9 @@ app.put('/api/v1/students/:studentId', (req, res) => {
   const updated: PersistedStudent = {
     ...existing,
     name: input.name !== undefined ? String(input.name) : existing.name,
+    grade: input.grade !== undefined ? String(input.grade) : existing.grade,
+    gradeStage: input.gradeStage !== undefined ? String(input.gradeStage) : existing.gradeStage,
+    textbookVersion: input.textbookVersion !== undefined ? String(input.textbookVersion) : existing.textbookVersion,
     englishLevel: input.englishLevel !== undefined ? (input.englishLevel as PersistedStudent['englishLevel']) : existing.englishLevel,
     targetScore:
       input.targetScore !== undefined && Number.isFinite(Number(input.targetScore))
@@ -713,6 +716,8 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
       .map((w) => w.knowledgePoint)
       .slice(0, 6);
 
+    const student = store.getStudent(studentId);
+
     const selectedQuestions = await generatePracticeQuestions({
       questionType: analysis.questionType,
       knowledgePoints: analysis.knowledgePoints,
@@ -720,6 +725,9 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
       targetCount: defaultCountForKind(kind),
       difficultyHint,
       weakPoints,
+      studentGrade: student?.grade,
+      studentLevel: student?.englishLevel,
+      textbookVersion: student?.textbookVersion,
     });
 
     const created = store.createPracticeQuestions({

@@ -108,7 +108,7 @@ function normalizeAnalysisResult(payload: LlmAnalysisPayload): AnalysisResult {
 
 function buildPrompt(questionText: string, studentComment?: string, studentCtx?: string): string {
   return [
-    '你是一个初中英语陪练老师，要分析学生提交的一道题。',
+    '你是一个英语陪练老师，要分析学生提交的一道题。',
     '请输出结构化 JSON，不要输出 Markdown。',
     '目标：判断题型、提取知识点、判断难度、总结学生可能卡住的位置，并生成讲解。',
     '学生长期画像如下，请始终纳入判断：',
@@ -378,7 +378,7 @@ async function requestExtract(provider: string, apiKey: string, model: string, r
       ? 'https://api.deepseek.com/v1/chat/completions'
       : 'https://api.openai.com/v1/chat/completions';
   const systemText =
-    '你是中考英语题库结构化助手。用户会贴入一道或一组英语题（可能是单项选择、完形填空、阅读理解篇章带多道题）。\n' +
+    '你是英语题库结构化助手。用户会贴入一道或一组英语题（可能是单项选择、完形填空、阅读理解篇章带多道题）。\n' +
     '只返回合法 JSON，不要任何 Markdown 或多余文字。结构如下：\n' +
     '{\n' +
     '  "title": "这组题的简短标题，如 盘锦红海滩阅读理解；无则空字符串",\n' +
@@ -442,7 +442,7 @@ async function requestGenerate(provider: string, apiKey: string, model: string, 
       ? 'https://api.deepseek.com/v1/chat/completions'
       : 'https://api.openai.com/v1/chat/completions';
   const systemText =
-    '你是中考英语题库出题助手。用户会提供一段材料（可能是一篇阅读理解、一个知识点说明、或一道例题）。\n' +
+    '你是英语题库出题助手。用户会提供一段材料（可能是一篇阅读理解、一个知识点说明、或一道例题）。\n' +
     '请基于这段材料，生成全新的练习题，返回与采集一致的 JSON 结构：\n' +
     '{\n' +
     '  "title": "生成题组的简短标题",\n' +
@@ -511,6 +511,12 @@ export interface PracticeGenerationParams {
   targetCount?: number;
   difficultyHint?: DifficultyLevel;
   weakPoints?: string[];
+  /** 学生年级（如 初三/小学五年级/高考），用于出题贴合学段 */
+  studentGrade?: string;
+  /** 学生英语水平（基础/一般/较强） */
+  studentLevel?: string;
+  /** 教材版本（如 人教版/辽师大版），用于话题与词汇贴合 */
+  textbookVersion?: string;
 }
 
 function normalizePracticeOption(raw: unknown): PracticeQuestionOption | null {
@@ -791,6 +797,22 @@ function normalizeWritingSeeds(parsed: Record<string, unknown>, difficultyHint?:
   }];
 }
 
+/** 根据学生年级/水平/教材拼出"出题需贴合学段"的强约束，注入到每一类题型的 prompt 末尾 */
+function buildStudentProfileClause(params: PracticeGenerationParams): string {
+  const grade = params.studentGrade?.trim();
+  const level = params.studentLevel?.trim();
+  const tb = params.textbookVersion?.trim();
+  return [
+    '【年级适配要求】本次出题必须贴合学生实际学段，不要默认按中考难度：',
+    `- 学生年级：${grade || '未指定（按初中处理）'}`,
+    `- 英语水平：${level || '一般'}`,
+    `- 教材版本：${tb || '通用'}`,
+    '请据此把控词汇量、语法复杂度、话题熟悉度、文章篇幅与句子长度，使其符合该年级课标：',
+    '  小学阶段用词简单、句式短、话题贴近校园与生活；初中循序渐进；高中/备考可适当提升深度与篇幅。',
+    '难度标签(difficulty)仍按 basic / medium / advanced 给出，与该年级学段匹配。',
+  ].join('\n');
+}
+
 function buildPracticePrompt(
   kind: PracticeKind,
   originalQuestionText: string,
@@ -799,16 +821,23 @@ function buildPracticePrompt(
   targetCount: number,
   difficultyHint?: DifficultyLevel,
   weakPoints?: string[],
+  profileClause?: string,
 ): string {
   const diff = difficultyHint || 'basic';
   const weakText = weakPoints && weakPoints.length ? weakPoints.join('、') : '（无特定薄弱点，正常分布）';
   const kpText = knowledgePoints.join('、') || '相关基础知识点';
   const material = originalQuestionText || '（无原文）';
-  const tail = ['', '学生原题/材料（仅作主题与难度参考，不要照抄）：', material].join('\n');
+  const tail = [
+    '',
+    '学生原题/材料（仅作主题与难度参考，不要照抄）：',
+    material,
+    '',
+    profileClause || '【年级适配要求】本次出题按初中/中考学段难度处理。',
+  ].join('\n');
 
   if (kind === 'cloze') {
     return [
-      '你是初中英语陪练老师。学生刚做了一篇完形填空，请基于同样的主题与难度，原创一篇【新的完形填空】（不要照抄原文）。',
+      '你是英语陪练老师。学生刚做了一篇完形填空，请基于同样的主题与难度，原创一篇【新的完形填空】（不要照抄原文）。',
       '要求：',
       '1. 完形填空语篇，每空从 A/B/C/D 四个选项中选一个最佳答案，不要把答案写进文章。',
       '2. 文章约 150-220 词，用 ___N___ 标记第 N 个空（N 从 1 连续编号）。',
@@ -826,7 +855,7 @@ function buildPracticePrompt(
 
   if (kind === 'reading') {
     return [
-      '你是初中英语陪练老师。学生刚做了一篇阅读理解，请原创一篇【新的阅读理解】（新短文 + 配套四选一小题），主题与难度相近，不要照抄原文。',
+      '你是英语陪练老师。学生刚做了一篇阅读理解，请原创一篇【新的阅读理解】（新短文 + 配套四选一小题），主题与难度相近，不要照抄原文。',
       '要求：',
       '1. 写一篇约 180-260 词的新短文。',
       `2. 基于短文出 ${targetCount} 道四选一小题（细节理解、推理判断、词义猜测、主旨大意等，覆盖不同层次，不要都是细节题）。`,
@@ -841,7 +870,7 @@ function buildPracticePrompt(
 
   if (kind === 'sentence') {
     return [
-      '你是初中英语陪练老师。学生刚做了"还原句子/五选四"题，请原创一篇【新的还原句子题】：一篇短文挖掉几处句子，给一组句子选项，让学生把正确句子还原到对应空。',
+      '你是英语陪练老师。学生刚做了"还原句子/五选四"题，请原创一篇【新的还原句子题】：一篇短文挖掉几处句子，给一组句子选项，让学生把正确句子还原到对应空。',
       '要求：',
       '1. 写一篇约 150-220 词的新短文，用 ___1___ ___2___ 标记要还原的位置。',
       `2. 共挖 ${targetCount} 个空。`,
@@ -857,7 +886,7 @@ function buildPracticePrompt(
 
   if (kind === 'gapfill') {
     return [
-      '你是初中英语陪练老师。学生刚做了"语篇填空/语法填空"题，请原创一篇【新的语篇填空】：一篇短文挖空，部分空给出括号提示词需变形，部分空为盲填。作答为学生手写单词/短语（不是选择题）。',
+      '你是英语陪练老师。学生刚做了"语篇填空/语法填空"题，请原创一篇【新的语篇填空】：一篇短文挖空，部分空给出括号提示词需变形，部分空为盲填。作答为学生手写单词/短语（不是选择题）。',
       '要求：',
       '1. 写一篇约 130-200 词的新短文，用 ___1___ ___2___ 标记空。',
       `2. 共挖 ${targetCount} 个空；其中约一半给提示词（需变形：时态/词性/单复数/比较级等），另一半盲填（填冠词/介词/连词/代词等）。`,
@@ -873,7 +902,7 @@ function buildPracticePrompt(
 
   if (kind === 'task') {
     return [
-      '你是初中英语陪练老师。学生刚做了"任务型阅读"，请原创一篇【新的任务型阅读】：一篇短文 + 若干问答题（前几题为可依据原文简答的 WH 细节题，最后一题为结合生活的开放性表达题，约 30 词）。作答为学生手写文字。',
+      '你是英语陪练老师。学生刚做了"任务型阅读"，请原创一篇【新的任务型阅读】：一篇短文 + 若干问答题（前几题为可依据原文简答的 WH 细节题，最后一题为结合生活的开放性表达题，约 30 词）。作答为学生手写文字。',
       '要求：',
       '1. 写一篇约 180-260 词的新短文。',
       `2. 出 ${targetCount} 道题：前 ${Math.max(1, targetCount - 1)} 题为细节简答题（isOpen=false，给参考答案），最后 1 题为开放表达题（isOpen=true，给一个参考范例）。`,
@@ -889,11 +918,11 @@ function buildPracticePrompt(
 
   if (kind === 'writing') {
     return [
-      '你是初中英语陪练老师。学生刚做了"书面表达/作文"，请原创一道【新的书面表达题】：给出中文情境+写作要求，并附一篇优秀参考范文。',
+      '你是英语陪练老师。学生刚做了"书面表达/作文"，请原创一道【新的书面表达题】：给出中文情境+写作要求，并附一篇优秀参考范文。',
       '要求：',
       '1. 给出一个贴近初中生活的写作情境（中文说明）。',
       '2. 列出 3-4 条明确的写作要求（要点提示）。',
-      '3. 写一篇约 90-110 词的英文参考范文（符合中考评分标准：要点齐全、语法准确、有连接词、有高级句式）。',
+      '3. 写一篇约 90-110 词的英文参考范文（符合该年级常见评分标准：要点齐全、语法准确、有连接词、有高级句式；小学段可相应缩短篇幅、降低句式难度）。',
       '4. 给出简短写作提示（结构/常用句型/易错点）。',
       `5. 难度：${diff}。`,
       '',
@@ -905,7 +934,7 @@ function buildPracticePrompt(
 
   // generic：同知识点新题（四选一）
   return [
-    '你是初中英语陪练老师，要基于学生刚做过的题，现场出一组同类型、同主题的配套练习题。',
+    '你是英语陪练老师，要基于学生刚做过的题，现场出一组同类型、同主题的配套练习题。',
     '要求：',
     `1. 题型必须与学生原题一致（本次题型：${questionType}）。`,
     `2. 知识点围绕：${kpText}。`,
@@ -919,13 +948,13 @@ function buildPracticePrompt(
 }
 
 const SYSTEM_TEXT_BY_KIND: Record<PracticeKind, string> = {
-  cloze: '你是中考英语完形填空出题助手。根据学生原题的主题与难度，原创新的完形填空。只返回合法 JSON，不要任何 Markdown。',
-  reading: '你是中考英语阅读理解出题助手。原创新短文并配套四选一小题。只返回合法 JSON，不要任何 Markdown。',
-  sentence: '你是中考英语"还原句子/五选四"出题助手。原创短文挖句并给出句子选项。只返回合法 JSON，不要任何 Markdown。',
-  gapfill: '你是中考英语语篇填空出题助手。原创短文挖空（给词变形+盲填）。只返回合法 JSON，不要任何 Markdown。',
-  task: '你是中考英语任务型阅读出题助手。原创短文并配套简答与开放题。只返回合法 JSON，不要任何 Markdown。',
-  writing: '你是中考英语书面表达命题助手。给出写作情境、要求与参考范文。只返回合法 JSON，不要任何 Markdown。',
-  generic: '你是中考英语题库出题助手。根据原题与题型生成同类型同主题练习。只返回合法 JSON，不要任何 Markdown。',
+  cloze: '你是英语完形填空出题助手。根据学生原题的主题与难度，原创新的完形填空。只返回合法 JSON，不要任何 Markdown。',
+  reading: '你是英语阅读理解出题助手。原创新短文并配套四选一小题。只返回合法 JSON，不要任何 Markdown。',
+  sentence: '你是英语"还原句子/五选四"出题助手。原创短文挖句并给出句子选项。只返回合法 JSON，不要任何 Markdown。',
+  gapfill: '你是英语语篇填空出题助手。原创短文挖空（给词变形+盲填）。只返回合法 JSON，不要任何 Markdown。',
+  task: '你是英语任务型阅读出题助手。原创短文并配套简答与开放题。只返回合法 JSON，不要任何 Markdown。',
+  writing: '你是英语书面表达命题助手。给出写作情境、要求与参考范文。只返回合法 JSON，不要任何 Markdown。',
+  generic: '你是英语题库出题助手。根据原题与题型生成同类型同主题练习。只返回合法 JSON，不要任何 Markdown。',
 };
 
 function normalizeSeedsByKind(kind: PracticeKind, parsed: Record<string, unknown>, difficultyHint?: DifficultyLevel): PracticeSeed[] {
@@ -964,7 +993,7 @@ async function requestPracticeGeneration(provider: string, apiKey: string, model
         temperature: 0,
         messages: [
           { role: 'system', content: systemText },
-          { role: 'user', content: buildPracticePrompt(kind, params.originalQuestionText, params.questionType, params.knowledgePoints, targetCount, params.difficultyHint, params.weakPoints) },
+          { role: 'user', content: buildPracticePrompt(kind, params.originalQuestionText, params.questionType, params.knowledgePoints, targetCount, params.difficultyHint, params.weakPoints, buildStudentProfileClause(params)) },
         ],
         response_format: { type: 'json_object' },
       }),
