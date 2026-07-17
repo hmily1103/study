@@ -255,6 +255,30 @@
       .wb-master { border: 1px solid #cfe3d8; color: #2f8a52; background: #f4fbf6; }
       .wb-del { border: 1px solid var(--line); color: var(--muted); background: #fff; }
       .tag + .collect-btn { margin-left: 6px; }
+
+      /* ===== 导出 PDF（打印区） ===== */
+      #printArea { display: none; }
+      .exp-doc { color: #111; font-size: 13px; line-height: 1.6; }
+      .exp-doc h2 { font-size: 18px; margin: 0 0 4px; }
+      .exp-doc h3 { font-size: 14px; margin: 16px 0 6px; border-bottom: 1px solid #ccc; padding-bottom: 3px; }
+      .exp-meta { color: #555; font-size: 12px; margin-bottom: 6px; }
+      .exp-summary { background: #f5f5f5; padding: 6px 10px; border-radius: 6px; margin-bottom: 12px; font-size: 12px; }
+      .exp-item { border: 1px solid #ddd; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; page-break-inside: avoid; }
+      .exp-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
+      .exp-q { font-weight: 600; margin: 4px 0; }
+      .exp-a { margin: 2px 0; }
+      .exp-e { color: #333; margin-top: 4px; }
+      .exp-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px dotted #eee; }
+      .exp-list { margin: 0; padding-left: 18px; }
+      .exp-list li { margin-bottom: 6px; }
+      .exp-empty { color: #777; font-size: 12px; }
+      .exp-tag { display: inline-block; border: 1px solid #bbb; border-radius: 4px; padding: 0 6px; font-size: 11px; margin-right: 4px; }
+      @media print {
+        body * { visibility: hidden; }
+        #printArea, #printArea * { visibility: visible; }
+        #printArea { display: block; position: absolute; left: 0; top: 0; width: 100%; padding: 18px; box-sizing: border-box; }
+        .no-print { display: none !important; }
+      }
     </style>
   </head>
   <body>
@@ -514,15 +538,20 @@
       <!-- ============ 视图五：进度可视化看板 ============ -->
       <section id="view-progress" class="view parent-only">
         <p class="subhead">这里把"越练越懂你"的价值可视化出来：题量在涨、弱项在清、各题型强弱一目了然。数据来自本地积累的练习与作答记录。</p>
+        <div class="toolbar no-print" style="margin-bottom:10px;"><button id="exportProgressPdf" class="secondary">导出 PDF（练习记录）</button></div>
         <div id="progressPanel"></div>
       </section>
 
       <section id="view-wrongbook" class="view">
         <p class="subhead">练错的题会自动进这里，也可以手动☆收藏。越练越懂自己——这是和"一次性网页聊天"最不一样的价值。点「标记掌握」可从待巩固移到已掌握。</p>
+        <div class="toolbar no-print" style="margin-bottom:10px;"><button id="exportWrongBookPdf" class="secondary">导出 PDF（错题本）</button></div>
         <div id="wrongBookPanel"></div>
       </section>
 
     </div>
+
+    <!-- 打印导出区：屏幕隐藏，打印/另存为 PDF 时只显示这里 -->
+    <div id="printArea"></div>
 
     <script>
       const state = {
@@ -1156,6 +1185,7 @@
           const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book`);
           const entries = data.entries || [];
           const summary = data.summary || {};
+          state.wrongBookData = { entries, summary };
           if (!entries.length) {
             panel.innerHTML = '<div class="card"><div class="small">还没有错题。答错的题会自动出现在这里，也可以练习时点 ☆ 收藏你常错的题。</div></div>';
             return;
@@ -1234,6 +1264,7 @@
         try {
           const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/progress`);
           const s = data.summary || {};
+          state.progressData = data;
           const byType = data.byType || [];
           const weak = data.weakPoints || [];
           const recent = data.recent || [];
@@ -1304,6 +1335,121 @@
         } catch (error) {
           el.innerHTML = `<div class="card"><div class="small">加载失败：${escapeHtml(error.message)}</div></div>`;
         }
+      }
+
+      /* ---------- 导出 PDF（打印为 PDF） ---------- */
+      function currentStudent() {
+        return state.studentList.find((s) => s.id === state.studentId);
+      }
+
+      function doExport(title, html) {
+        const area = $('printArea');
+        if (!area) return;
+        area.innerHTML = `<div class="exp-doc">${html}</div>`;
+        const prevTitle = document.title;
+        document.title = `${title} · ${new Date().toLocaleDateString()}`;
+        const onAfter = () => {
+          document.title = prevTitle;
+          area.innerHTML = '';
+          window.removeEventListener('afterprint', onAfter);
+        };
+        window.addEventListener('afterprint', onAfter);
+        window.print();
+      }
+
+      async function exportWrongBookPDF() {
+        if (!state.studentId) {
+          alert('请先在「学生信息」页选择一名学生。');
+          return;
+        }
+        let data = state.wrongBookData;
+        if (!data) {
+          data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book`);
+        }
+        const entries = data.entries || [];
+        const summary = data.summary || {};
+        const stu = currentStudent();
+        const stage = (stu && (stu.gradeStage || stu.grade)) || '—';
+        const head = `
+          <h2>错题本 · ${escapeHtml(stu ? stu.name : '学生')}</h2>
+          <div class="exp-meta">学段：${escapeHtml(stage)} · 导出时间：${new Date().toLocaleString()}</div>
+          <div class="exp-summary">共 ${summary.total ?? 0} 题 · 待巩固 ${summary.wrong ?? 0} · 已掌握 ${summary.mastered ?? 0} · 已收藏 ${summary.collected ?? 0}</div>`;
+        const items = entries.length
+          ? entries
+              .map((e) => {
+                const statusTxt = e.status === 'mastered' ? '已掌握' : '待巩固';
+                const answerLine =
+                  e.answerMode === 'reference'
+                    ? `参考范文：${escapeHtml(e.referenceAnswer || '')}`
+                    : e.answerMode === 'text'
+                      ? `参考答案：${escapeHtml(e.correctAnswer || '')}`
+                      : `正确答案：${escapeHtml(e.correctOption)}`;
+                return `
+            <div class="exp-item">
+              <div class="exp-head">
+                <span class="exp-tag">${escapeHtml(e.variantType)}</span>
+                <span class="exp-tag">${escapeHtml(e.knowledgePoint)}</span>
+                <span class="exp-tag">${statusTxt}</span>
+                ${e.collected ? '<span class="exp-tag">★已收藏</span>' : ''}
+                <span class="exp-meta">复习 ${e.reviewCount} 次</span>
+              </div>
+              <div class="exp-q">${escapeHtml(e.prompt || e.questionText)}</div>
+              <div class="exp-a">${answerLine}</div>
+              ${e.explanation ? `<div class="exp-e">讲解：${escapeHtml(e.explanation)}</div>` : ''}
+            </div>`;
+              })
+              .join('')
+          : '<div class="exp-empty">暂无错题，继续加油！</div>';
+        doExport('错题本', head + items);
+      }
+
+      async function exportProgressPDF() {
+        if (!state.studentId) {
+          alert('请先在「学生信息」页选择一名学生。');
+          return;
+        }
+        let data = state.progressData;
+        if (!data) {
+          data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/progress`);
+        }
+        const s = data.summary || {};
+        const byType = data.byType || [];
+        const weak = data.weakPoints || [];
+        const recent = data.recent || [];
+        const stu = currentStudent();
+        const stage = (stu && (stu.gradeStage || stu.grade)) || '—';
+        const head = `
+          <h2>练习记录 · ${escapeHtml(stu ? stu.name : '学生')}</h2>
+          <div class="exp-meta">学段：${escapeHtml(stage)} · 导出时间：${new Date().toLocaleString()}</div>
+          <div class="exp-summary">已生成 ${s.totalQuestions ?? 0} 题 · 总作答 ${s.totalAttempts ?? 0} 次 · 整体正确率 ${s.accuracy ? Math.round(s.accuracy * 100) + '%' : '—'} · 弱项 ${weak.length}</div>`;
+        const typeSec = `<h3>各题型作答</h3>` + (byType.length
+          ? byType
+              .map(
+                (t) =>
+                  `<div class="exp-row"><span>${TYPE_LABEL[t.variantType] || t.variantType}</span><span>${t.attempted} 次 · 正确率 ${t.accuracy ? Math.round(t.accuracy * 100) + '%' : '—'}</span></div>`,
+              )
+              .join('')
+          : '<div class="exp-empty">暂无作答记录</div>');
+        const weakSec = `<h3>弱项排行（按错次）</h3>` + (weak.length
+          ? weak
+              .slice(0, 8)
+              .map(
+                (w) =>
+                  `<div class="exp-row"><span>${escapeHtml(w.knowledgePoint)}</span><span>错 ${w.wrongCount} · 对 ${w.correctCount} · 练 ${w.practiceCount}</span></div>`,
+              )
+              .join('')
+          : '<div class="exp-empty">暂无弱项记录</div>');
+        const recentSec = `<h3>最近练习</h3>` + (recent.length
+          ? '<ul class="exp-list">' +
+            recent
+              .map(
+                (r) =>
+                  `<li><span class="exp-tag">${TYPE_LABEL[r.variantType] || r.variantType}</span> <span class="exp-tag">${RESULT_LABEL[r.result] || r.result}</span> ${escapeHtml(r.snippet)} <span class="exp-meta">${new Date(r.submittedAt).toLocaleString()}</span></li>`,
+              )
+              .join('') +
+            '</ul>'
+          : '<div class="exp-empty">还没有练习记录</div>');
+        doExport('练习记录', head + typeSec + weakSec + recentSec);
       }
 
       function rebuildActiveSelect() {
@@ -2145,6 +2291,8 @@
 
       $('roleParentBtn').addEventListener('click', () => applyMode('parent'));
       $('roleChildBtn').addEventListener('click', () => applyMode('child'));
+      $('exportWrongBookPdf').addEventListener('click', exportWrongBookPDF);
+      $('exportProgressPdf').addEventListener('click', exportProgressPDF);
       document.body.dataset.mode = state.mode;
 
       renderState();
