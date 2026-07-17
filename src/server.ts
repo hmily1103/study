@@ -837,6 +837,10 @@ app.post('/api/v1/practice-attempts', (req, res) => {
   if (primaryKnowledgePoint && mode !== 'reference') {
     store.updateWeakPoint(studentId, primaryKnowledgePoint, isCorrect);
   }
+  // 答错的题自动进入错题本（参考题不收录）。
+  if (!isCorrect && mode !== 'reference' && primaryKnowledgePoint) {
+    store.addWrongBookEntry(studentId, practiceQuestion, primaryKnowledgePoint);
+  }
 
   res.json(
     ok({
@@ -853,6 +857,69 @@ app.post('/api/v1/practice-attempts', (req, res) => {
       explanation: practiceQuestion.explanation,
     }),
   );
+});
+
+app.get('/api/v1/students/:studentId/wrong-book', (req, res) => {
+  const student = store.getStudent(req.params.studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const entries = store.getWrongBook(student.id);
+  const summary = {
+    total: entries.length,
+    wrong: entries.filter((e) => e.status === 'wrong').length,
+    mastered: entries.filter((e) => e.status === 'mastered').length,
+    collected: entries.filter((e) => e.collected).length,
+  };
+  res.json(ok({ entries, summary }));
+});
+
+app.post('/api/v1/students/:studentId/wrong-book/collect', (req, res) => {
+  const { studentId } = req.params;
+  const { practiceQuestionId } = req.body ?? {};
+  const student = store.getStudent(studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const question = store.getPracticeQuestion(practiceQuestionId);
+  if (!question || question.studentId !== studentId) {
+    res.status(404).json(notFound('practice question not found'));
+    return;
+  }
+  if (!store.getWrongBookEntryByQuestion(studentId, practiceQuestionId)) {
+    store.addWrongBookEntry(studentId, question, store.getAnalysis(question.analysisId)?.knowledgePoints[0] ?? '未分类');
+  }
+  const result = store.toggleCollect(studentId, practiceQuestionId);
+  if (!result) {
+    res.status(404).json(notFound('entry not found'));
+    return;
+  }
+  res.json(ok({ entryId: result.entryId, collected: result.collected }));
+});
+
+app.patch('/api/v1/students/:studentId/wrong-book/:entryId', (req, res) => {
+  const { studentId, entryId } = req.params;
+  const { action } = req.body ?? {};
+  const student = store.getStudent(studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  const allowedAction = ['master', 'review', 'unmaster'].includes(action) ? action : 'master';
+  const entry = store.updateWrongBook(entryId, allowedAction);
+  if (!entry || entry.studentId !== studentId) {
+    res.status(404).json(notFound('entry not found'));
+    return;
+  }
+  res.json(ok({ entry }));
+});
+
+app.delete('/api/v1/students/:studentId/wrong-book/:entryId', (req, res) => {
+  const { studentId, entryId } = req.params;
+  const deleted = store.removeWrongBookEntry(studentId, entryId);
+  res.json(ok({ deleted }));
 });
 
 app.post('/api/v1/strategy/evaluate', (req, res) => {

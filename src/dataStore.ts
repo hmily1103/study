@@ -58,6 +58,8 @@ export interface QuestionAnalysis {
     hints: string[];
     fullSolutionSteps: string[];
     finalAnswer: string;
+    keyTrap: string;
+    mnemonic: string;
   };
   createdAt: string;
 }
@@ -118,6 +120,30 @@ export interface PracticeAttempt {
   submittedAt: string;
 }
 
+export interface WrongBookEntry {
+  id: string;
+  studentId: string;
+  practiceQuestionId: string;
+  questionText: string;
+  prompt?: string;
+  variantType: PracticeVariantType;
+  knowledgePoint: string;
+  options: PracticeQuestionOption[];
+  answerMode: PracticeAnswerMode;
+  correctOption: OptionLabel | '';
+  correctAnswer?: string;
+  referenceAnswer?: string;
+  explanation: string;
+  clozeGroupId?: string;
+  blankIndex?: number;
+  collected: boolean;
+  status: 'wrong' | 'mastered';
+  reviewCount: number;
+  firstWrongAt: string;
+  lastReviewedAt?: string;
+  createdAt: string;
+}
+
 export interface StrategyAdjustmentLog {
   id: string;
   studentId: string;
@@ -157,6 +183,7 @@ class InMemoryDataStore {
   strategyProfiles = new Map<string, StudentStrategyProfile>();
   strategyLogs = new Map<string, StrategyAdjustmentLog[]>();
   processedAttemptIds = new Set<string>();
+  wrongBookEntries = new Map<string, WrongBookEntry>();
 
   createStudent(input: Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'grade'> & { grade?: string }): Student {
     const timestamp = now();
@@ -382,6 +409,81 @@ class InMemoryDataStore {
     return (this.weakPoints.get(studentId) ?? []).sort((a, b) => b.wrongCount - a.wrongCount);
   }
 
+  /** 错题本：自动收录答错的题（同题去重；若已掌握又错则重新进入待巩固） */
+  addWrongBookEntry(studentId: string, question: PracticeQuestion, knowledgePoint: string): WrongBookEntry {
+    const existing = [...this.wrongBookEntries.values()].find(
+      (e) => e.studentId === studentId && e.practiceQuestionId === question.id,
+    );
+    if (existing) {
+      if (existing.status === 'mastered') {
+        existing.status = 'wrong';
+        existing.firstWrongAt = now();
+      }
+      return existing;
+    }
+    const entry: WrongBookEntry = {
+      id: randomUUID(),
+      studentId,
+      practiceQuestionId: question.id,
+      questionText: question.questionText,
+      prompt: question.prompt,
+      variantType: question.variantType,
+      knowledgePoint: knowledgePoint || '未分类',
+      options: question.options,
+      answerMode: question.answerMode ?? 'choice',
+      correctOption: question.correctOption,
+      correctAnswer: question.correctAnswer,
+      referenceAnswer: question.referenceAnswer,
+      explanation: question.explanation,
+      clozeGroupId: question.clozeGroupId,
+      blankIndex: question.blankIndex,
+      collected: false,
+      status: 'wrong',
+      reviewCount: 0,
+      firstWrongAt: now(),
+      createdAt: now(),
+    };
+    this.wrongBookEntries.set(entry.id, entry);
+    return entry;
+  }
+
+  getWrongBook(studentId: string): WrongBookEntry[] {
+    return [...this.wrongBookEntries.values()]
+      .filter((e) => e.studentId === studentId)
+      .sort((a, b) => (b.firstWrongAt || '').localeCompare(a.firstWrongAt || ''));
+  }
+
+  getWrongBookEntryByQuestion(studentId: string, practiceQuestionId: string): WrongBookEntry | undefined {
+    return [...this.wrongBookEntries.values()].find(
+      (e) => e.studentId === studentId && e.practiceQuestionId === practiceQuestionId,
+    );
+  }
+
+  toggleCollect(studentId: string, practiceQuestionId: string): { entryId: string; collected: boolean } | undefined {
+    const entry = this.getWrongBookEntryByQuestion(studentId, practiceQuestionId);
+    if (!entry) return undefined;
+    entry.collected = !entry.collected;
+    return { entryId: entry.id, collected: entry.collected };
+  }
+
+  updateWrongBook(entryId: string, action: 'master' | 'review' | 'unmaster'): WrongBookEntry | undefined {
+    const entry = this.wrongBookEntries.get(entryId);
+    if (!entry) return undefined;
+    if (action === 'master') entry.status = 'mastered';
+    else if (action === 'unmaster') entry.status = 'wrong';
+    else {
+      entry.reviewCount += 1;
+      entry.lastReviewedAt = now();
+    }
+    return entry;
+  }
+
+  removeWrongBookEntry(studentId: string, entryId: string): boolean {
+    const entry = this.wrongBookEntries.get(entryId);
+    if (!entry || entry.studentId !== studentId) return false;
+    return this.wrongBookEntries.delete(entryId);
+  }
+
   private persist(): void {
     ensureStoreDir();
     const snapshot = {
@@ -394,6 +496,7 @@ class InMemoryDataStore {
       strategyProfiles: [...this.strategyProfiles.entries()],
       strategyLogs: [...this.strategyLogs.entries()],
       processedAttemptIds: [...this.processedAttemptIds],
+      wrongBookEntries: [...this.wrongBookEntries.values()],
     };
     try {
       fs.writeFileSync(storePath, JSON.stringify(snapshot, null, 2), 'utf8');
@@ -415,6 +518,7 @@ class InMemoryDataStore {
       this.strategyProfiles = new Map(snap.strategyProfiles ?? []);
       this.strategyLogs = new Map(snap.strategyLogs ?? []);
       this.processedAttemptIds = new Set(snap.processedAttemptIds ?? []);
+      this.wrongBookEntries = new Map((snap.wrongBookEntries ?? []).map((e: WrongBookEntry) => [e.id, e]));
     } catch {
       /* ignore corrupt file */
     }

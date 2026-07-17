@@ -247,6 +247,14 @@
       .full-block { margin-bottom: 10px; }
       .full-h { font-weight: 600; color: var(--brand); margin-bottom: 4px; }
       @media (max-width: 720px) { .ex-grid { grid-template-columns: 1fr; } }
+      .collect-btn { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; color: var(--text); }
+      .collect-btn:hover { border-color: var(--brand); }
+      .collect-btn.on { border-color: #e6b800; color: #a8800a; background: #fff8e1; }
+      .wb-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      .wb-meta { margin-left: auto; color: var(--muted); font-size: 12px; }
+      .wb-master { border: 1px solid #cfe3d8; color: #2f8a52; background: #f4fbf6; }
+      .wb-del { border: 1px solid var(--line); color: var(--muted); background: #fff; }
+      .tag + .collect-btn { margin-left: 6px; }
     </style>
   </head>
   <body>
@@ -259,6 +267,7 @@
           <button data-view="llm" class="parent-only">大模型配置</button>
           <button data-view="bank" id="navBank">题库</button>
           <button data-view="progress" class="parent-only">进度看板</button>
+          <button data-view="wrongbook">错题本</button>
         </nav>
         <div class="role-switch">
           <button id="roleParentBtn" class="active">家长后台</button>
@@ -487,6 +496,11 @@
         <div id="progressPanel"></div>
       </section>
 
+      <section id="view-wrongbook" class="view">
+        <p class="subhead">练错的题会自动进这里，也可以手动☆收藏。越练越懂自己——这是和"一次性网页聊天"最不一样的价值。点「标记掌握」可从待巩固移到已掌握。</p>
+        <div id="wrongBookPanel"></div>
+      </section>
+
     </div>
 
     <script>
@@ -504,6 +518,7 @@
         smartResults: {},
         smartItems: [],
         mode: 'parent',
+        collectedSet: new Set(),
         analyzing: false,
         lastAnalyzedText: '',
       };
@@ -523,6 +538,7 @@
         });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         if (name === 'progress') renderProgress();
+        if (name === 'wrongbook') renderWrongBook();
       }
 
       document.querySelectorAll('.nav button').forEach((btn) => {
@@ -724,6 +740,22 @@
             await submitTextAnswer(qid, input ? input.value : '');
           });
         });
+        document.querySelectorAll('#practicePanel [data-collect]').forEach((button) => {
+          button.addEventListener('click', async (event) => {
+            const target = event.currentTarget;
+            const qid = target.dataset.collect;
+            try {
+              const data = await api(`/api/v1/students/${state.studentId}/wrong-book/collect`, 'POST', { practiceQuestionId: qid });
+              const on = Boolean(data.collected);
+              target.classList.toggle('on', on);
+              target.textContent = on ? '★ 已收藏' : '☆ 收藏';
+              if (on) state.collectedSet.add(qid);
+              else state.collectedSet.delete(qid);
+            } catch (e) {
+              /* 收藏失败静默忽略 */
+            }
+          });
+        });
       }
 
       // 选择题选项按钮（含判分后着色）
@@ -738,6 +770,11 @@
           const label = extraCls === 'cloze-opt' ? option.label : `${option.label}. ${escapeHtml(option.text)}`;
           return `<button class="${cls}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${label}</button>`;
         }).join('');
+      }
+
+      function collectBtn(q) {
+        const collected = state.collectedSet.has(q.practiceQuestionId);
+        return `<button class="collect-btn${collected ? ' on' : ''}" data-collect="${q.practiceQuestionId}">${collected ? '★ 已收藏' : '☆ 收藏'}</button>`;
       }
 
       function choiceResultBox(q, showYours) {
@@ -763,6 +800,7 @@
                 <div>正确答案：${result.correctOption}</div>
                 <div>讲解：${escapeHtml(result.explanation || '')}</div>
               </div>` : ''}
+            ${collectBtn(q)}
           </div>`;
       }
 
@@ -784,7 +822,7 @@
             const res = result
               ? `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div><div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></div>`
               : '';
-            html += `<span class="cloze-slot"><b class="cloze-mark">（${idx}）</b><span class="cloze-opts">${opts}</span>${res}</span>`;
+            html += `<span class="cloze-slot"><b class="cloze-mark">（${idx}）</b><span class="cloze-opts">${opts}</span>${res}${collectBtn(q)}</span>`;
           }
         });
         return `<div class="card" style="margin-top:10px;"><h4>完形填空练习（${qs.length} 空）</h4><div class="cloze-passage">${html}</div></div>`;
@@ -795,7 +833,7 @@
         const passage = qs[0].clozePassage || '';
         const items = qs.map((q, i) => `
           <div style="margin-top:14px;">
-            <div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong></div>
+            <div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong> ${collectBtn(q)}</div>
             <div class="stack" style="margin-top:8px;">${optBtns(q)}</div>
             ${choiceResultBox(q, true)}
           </div>`).join('');
@@ -842,9 +880,9 @@
           const hint = q.hintWord ? `<span class="gap-hint">(${escapeHtml(q.hintWord)})</span>` : '';
           if (result) {
             const cls = result.isCorrect ? 'gap-filled correct' : 'gap-filled wrong';
-            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<span class="${cls}">${escapeHtml(result.answerText || '')}</span><span class="result-box"><div><strong>${result.isCorrect ? '正确' : '再想想'}</strong></div><div>参考答案：${escapeHtml(result.correctAnswer || '')}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></span></span>`;
+            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<span class="${cls}">${escapeHtml(result.answerText || '')}</span><span class="result-box"><div><strong>${result.isCorrect ? '正确' : '再想想'}</strong></div><div>参考答案：${escapeHtml(result.correctAnswer || '')}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></span>${collectBtn(q)}</span>`;
           } else {
-            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<input class="gap-input" data-input-for="${q.practiceQuestionId}" placeholder="填此空"/><button class="gap-submit" data-text-submit="${q.practiceQuestionId}">填</button></span>`;
+            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<input class="gap-input" data-input-for="${q.practiceQuestionId}" placeholder="填此空"/><button class="gap-submit" data-text-submit="${q.practiceQuestionId}">填</button>${collectBtn(q)}</span>`;
           }
         });
         return `<div class="card" style="margin-top:10px;"><h4>语篇填空练习（${qs.length} 空）</h4><div class="cloze-passage">${html}</div></div>`;
@@ -866,7 +904,7 @@
           } else {
             body = `<div class="stack" style="margin-top:8px;"><textarea class="task-input" data-input-for="${q.practiceQuestionId}" rows="${isOpen ? 3 : 2}" placeholder="${isOpen ? '写出你的观点（约30词）' : '用英文简答'}"></textarea><button class="text-submit-btn" data-text-submit="${q.practiceQuestionId}">提交本题</button></div>`;
           }
-          return `<div style="margin-top:14px;"><div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong> ${isOpen ? '<span class="tag">开放题</span>' : '<span class="tag">简答</span>'}</div>${body}</div>`;
+          return `<div style="margin-top:14px;"><div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong> ${collectBtn(q)} ${isOpen ? '<span class="tag">开放题</span>' : '<span class="tag">简答</span>'}</div>${body}</div>`;
         }).join('');
         return `<div class="card" style="margin-top:10px;"><h4>任务型阅读练习（${qs.length} 题）</h4><div class="reading-passage pre-wrap">${escapeHtml(passage)}</div>${items}</div>`;
       }
@@ -881,7 +919,7 @@
         } else {
           body = `<div class="stack" style="margin-top:8px;"><textarea class="task-input" data-input-for="${q.practiceQuestionId}" rows="8" placeholder="在此写作文（约100词）"></textarea><button class="text-submit-btn" data-text-submit="${q.practiceQuestionId}">提交并查看范文</button></div>`;
         }
-        return `<div class="card" style="margin-top:10px;"><h4>书面表达练习</h4><div class="writing-prompt pre-wrap">${escapeHtml(q.prompt || q.questionText)}</div>${body}</div>`;
+        return `<div class="card" style="margin-top:10px;"><h4>书面表达练习</h4><div class="writing-prompt pre-wrap">${escapeHtml(q.prompt || q.questionText)}</div>${body}${collectBtn(q)}</div>`;
       }
 
       function renderStrategy(data) {
@@ -1086,6 +1124,85 @@
         return `<div class="dash-card"><div class="dash-value">${value}</div><div class="dash-label">${label}</div></div>`;
       }
 
+      async function renderWrongBook() {
+        const panel = $('wrongBookPanel');
+        if (!panel) return;
+        if (!state.studentId) {
+          panel.innerHTML = '<div class="card"><div class="small">请先在「学生信息」页选择一名学生，再来看错题本。</div></div>';
+          return;
+        }
+        try {
+          const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book`);
+          const entries = data.entries || [];
+          const summary = data.summary || {};
+          if (!entries.length) {
+            panel.innerHTML = '<div class="card"><div class="small">还没有错题。答错的题会自动出现在这里，也可以练习时点 ☆ 收藏你常错的题。</div></div>';
+            return;
+          }
+          const statCards = `
+            <div class="dash-cards" style="margin-bottom:14px;">
+              ${dashCard('错题总数', summary.total ?? 0)}
+              ${dashCard('待巩固', summary.wrong ?? 0)}
+              ${dashCard('已掌握', summary.mastered ?? 0)}
+              ${dashCard('已收藏', summary.collected ?? 0)}
+            </div>`;
+          const items = entries.map((e) => {
+            const isMastered = e.status === 'mastered';
+            const statusTag = isMastered
+              ? '<span class="tag" style="border-color:#cfe3d8;color:#2f8a52">已掌握</span>'
+              : '<span class="tag" style="border-color:#f0c9c9;color:#b5413a">待巩固</span>';
+            const collectTag = e.collected ? '<span class="tag">★ 已收藏</span>' : '';
+            const answerLine = e.answerMode === 'reference'
+              ? `<div><strong>参考范文：</strong><div class="pre-wrap">${escapeHtml(e.referenceAnswer || '')}</div></div>`
+              : e.answerMode === 'text'
+                ? `<div><strong>参考答案：</strong>${escapeHtml(e.correctAnswer || '')}</div>`
+                : `<div><strong>正确答案：</strong>${escapeHtml(e.correctOption)}</div>`;
+            return `
+              <div class="card wb-entry" style="margin-top:12px;">
+                <div class="wb-head">
+                  <span class="tag">${escapeHtml(e.variantType)}</span>
+                  <span class="tag">${escapeHtml(e.knowledgePoint)}</span>
+                  ${statusTag}${collectTag}
+                  <span class="wb-meta">复习 ${e.reviewCount} 次</span>
+                </div>
+                <div style="margin:8px 0;"><strong>${escapeHtml(e.prompt || e.questionText)}</strong></div>
+                ${answerLine}
+                ${e.explanation ? `<div class="small" style="margin-top:6px;">讲解：${escapeHtml(e.explanation)}</div>` : ''}
+                <div class="button-row" style="margin-top:10px;">
+                  <button class="wb-master" data-wb-master="${e.id}">${isMastered ? '取消掌握' : '标记掌握'}</button>
+                  <button class="wb-review" data-wb-review="${e.id}">复习 +1</button>
+                  <button class="wb-del" data-wb-del="${e.id}">移除</button>
+                </div>
+              </div>`;
+          }).join('');
+          panel.innerHTML = statCards + items;
+          bindWrongBookEvents();
+        } catch (err) {
+          panel.innerHTML = `<div class="card"><div class="small">加载错题本失败：${escapeHtml(err.message)}</div></div>`;
+        }
+      }
+
+      function bindWrongBookEvents() {
+        document.querySelectorAll('#wrongBookPanel [data-wb-master]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book/${btn.dataset.wbMaster}`, 'PATCH', { action: btn.textContent.includes('取消') ? 'unmaster' : 'master' });
+            renderWrongBook();
+          });
+        });
+        document.querySelectorAll('#wrongBookPanel [data-wb-review]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book/${btn.dataset.wbReview}`, 'PATCH', { action: 'review' });
+            renderWrongBook();
+          });
+        });
+        document.querySelectorAll('#wrongBookPanel [data-wb-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/wrong-book/${btn.dataset.wbDel}`, 'DELETE');
+            renderWrongBook();
+          });
+        });
+      }
+
       async function renderProgress() {
         const el = $('progressPanel');
         if (!el) return;
@@ -1197,12 +1314,14 @@
         state.answeredQuestionIds = new Set();
         state.latestResults = {};
         state.lastAnalyzedText = '';
+        state.collectedSet = new Set();
         $('analysisPanel').style.display = 'none';
         $('practicePanel').style.display = 'none';
         renderState();
         renderPracticeSummary();
         renderActiveStudentInfo();
         if ($('view-progress')?.classList.contains('active')) renderProgress();
+        if ($('view-wrongbook')?.classList.contains('active')) renderWrongBook();
       });
 
       async function loadStudentList() {
