@@ -212,6 +212,28 @@
       @media (max-width: 900px) {
         .layout, .grid-2 { grid-template-columns: 1fr; }
       }
+      /* ---------- 进度看板 ---------- */
+      .dash-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+      .dash-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; text-align: center; }
+      .dash-value { font-size: 28px; font-weight: 700; color: var(--brand); }
+      .dash-label { margin-top: 4px; font-size: 13px; color: var(--muted); }
+      .bar-row { display: grid; grid-template-columns: 110px 1fr 160px; align-items: center; gap: 10px; margin: 10px 0; }
+      .bar-label { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bar-track { background: #eef1f6; border-radius: 999px; height: 12px; overflow: hidden; }
+      .bar-track.danger { background: #fdeaea; }
+      .bar-fill { height: 100%; background: var(--brand); border-radius: 999px; min-width: 2px; transition: width .3s ease; }
+      .bar-fill.danger { background: var(--danger); }
+      .bar-meta { font-size: 12px; color: var(--muted); text-align: right; }
+      .res { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px; }
+      .res-correct { background: #e6f7ec; color: #1a7f3c; }
+      .res-incorrect { background: #fdeaea; color: var(--danger); }
+      .res-partial { background: #fff4e0; color: #b5791a; }
+      .recent-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+      @media (max-width: 720px) {
+        .dash-cards { grid-template-columns: repeat(2, 1fr); }
+        .bar-row { grid-template-columns: 84px 1fr; }
+        .bar-meta { grid-column: 2; text-align: left; }
+      }
     </style>
   </head>
   <body>
@@ -223,6 +245,7 @@
           <button data-view="student" class="parent-only">学生信息</button>
           <button data-view="llm" class="parent-only">大模型配置</button>
           <button data-view="bank" id="navBank">题库</button>
+          <button data-view="progress" class="parent-only">进度看板</button>
         </nav>
         <div class="role-switch">
           <button id="roleParentBtn" class="active">家长后台</button>
@@ -444,6 +467,12 @@
         </section>
       </section>
 
+      <!-- ============ 视图五：进度可视化看板 ============ -->
+      <section id="view-progress" class="view parent-only">
+        <p class="subhead">这里把"越练越懂你"的价值可视化出来：题量在涨、弱项在清、各题型强弱一目了然。数据来自本地积累的练习与作答记录。</p>
+        <div id="progressPanel"></div>
+      </section>
+
     </div>
 
     <script>
@@ -477,6 +506,7 @@
           btn.classList.toggle('active', btn.dataset.view === name);
         });
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (name === 'progress') renderProgress();
       }
 
       document.querySelectorAll('.nav button').forEach((btn) => {
@@ -995,6 +1025,100 @@
         el.innerHTML = `当前：<strong>${s.name}</strong>（${s.region}·${s.gradeStage}） · 目标 ${s.targetScore} 分 · 每日 ${s.dailyStudyMinutes} 分钟 · 水平 ${s.englishLevel}`;
       }
 
+      /* ---------- 进度可视化看板 ---------- */
+      const TYPE_LABEL = {
+        basic: '基础', similar: '同类', advanced: '进阶',
+        cloze: '完形填空', reading: '阅读选择', sentence: '还原句子',
+        gapfill: '语篇填空', task: '任务型阅读', writing: '书面表达',
+      };
+      const RESULT_LABEL = { correct: '✓ 对', incorrect: '✗ 错', partial: '~ 部分' };
+
+      function dashCard(label, value) {
+        return `<div class="dash-card"><div class="dash-value">${value}</div><div class="dash-label">${label}</div></div>`;
+      }
+
+      async function renderProgress() {
+        const el = $('progressPanel');
+        if (!el) return;
+        if (!state.studentId) {
+          el.innerHTML = '<div class="card"><div class="small">请先在「学生信息」页选择一名学生，再来看进度看板。</div></div>';
+          return;
+        }
+        try {
+          const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/progress`);
+          const s = data.summary || {};
+          const byType = data.byType || [];
+          const weak = data.weakPoints || [];
+          const recent = data.recent || [];
+          const maxAttempted = Math.max(1, ...byType.map((t) => t.attempted));
+          const maxWrong = Math.max(1, ...weak.map((w) => w.wrongCount));
+
+          const typeRows = byType.length
+            ? byType
+                .map((t) => {
+                  const acc = t.accuracy ? `${Math.round(t.accuracy * 100)}%` : '—';
+                  return `<div class="bar-row">
+                    <span class="bar-label">${TYPE_LABEL[t.variantType] || t.variantType}</span>
+                    <div class="bar-track"><div class="bar-fill" style="width:${Math.round((t.attempted / maxAttempted) * 100)}%"></div></div>
+                    <span class="bar-meta">${t.attempted} 次 · 正确率 ${acc}</span>
+                  </div>`;
+                })
+                .join('')
+            : '<div class="small">还没有作答记录，去做几道题吧。</div>';
+
+          const weakRows = weak.length
+            ? weak
+                .slice(0, 8)
+                .map(
+                  (w) => `<div class="bar-row">
+                    <span class="bar-label" title="${escapeHtml(w.knowledgePoint)}">${escapeHtml(w.knowledgePoint)}</span>
+                    <div class="bar-track danger"><div class="bar-fill danger" style="width:${Math.min(100, Math.round((w.wrongCount / maxWrong) * 100))}%"></div></div>
+                    <span class="bar-meta">错 ${w.wrongCount} · 对 ${w.correctCount} · 练 ${w.practiceCount}</span>
+                  </div>`,
+                )
+                .join('')
+            : '<div class="small">暂无弱项记录，保持得很好！</div>';
+
+          const recentRows = recent.length
+            ? '<ul class="list">' +
+              recent
+                .map(
+                  (r) => `<li>
+                    <span class="tag">${TYPE_LABEL[r.variantType] || r.variantType}</span>
+                    <span class="res res-${r.result}">${RESULT_LABEL[r.result] || r.result}</span>
+                    <span class="recent-text">${escapeHtml(r.snippet)}</span>
+                    <span class="small">${new Date(r.submittedAt).toLocaleString()}</span>
+                  </li>`,
+                )
+                .join('') +
+              '</ul>'
+            : '<div class="small">还没有练习记录。</div>';
+
+          el.innerHTML = `
+            <div class="dash-cards">
+              ${dashCard('已生成题目', s.totalQuestions ?? 0)}
+              ${dashCard('总作答次数', s.totalAttempts ?? 0)}
+              ${dashCard('整体正确率', s.accuracy ? `${Math.round(s.accuracy * 100)}%` : '—')}
+              ${dashCard('待攻克弱项', weak.length)}
+            </div>
+            <div class="card">
+              <h3>各题型作答情况</h3>
+              ${typeRows}
+            </div>
+            <div class="card">
+              <h3>弱项排行（按错次）</h3>
+              ${weakRows}
+            </div>
+            <div class="card">
+              <h3>最近练习</h3>
+              ${recentRows}
+            </div>
+          `;
+        } catch (error) {
+          el.innerHTML = `<div class="card"><div class="small">加载失败：${escapeHtml(error.message)}</div></div>`;
+        }
+      }
+
       function rebuildActiveSelect() {
         const sel = $('activeStudentSelect');
         if (!sel) return;
@@ -1028,6 +1152,7 @@
         renderState();
         renderPracticeSummary();
         renderActiveStudentInfo();
+        if ($('view-progress')?.classList.contains('active')) renderProgress();
       });
 
       async function loadStudentList() {

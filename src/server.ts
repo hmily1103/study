@@ -201,6 +201,82 @@ app.get('/api/v1/students/:studentId/strategy-profile', (req, res) => {
   );
 });
 
+// 进度可视化看板：聚合某学生的练习积累与弱项
+app.get('/api/v1/students/:studentId/progress', (req, res) => {
+  const student = store.getStudent(req.params.studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+
+  const questions = store.getQuestionsForStudent(student.id);
+  const byType = new Map<string, { attempted: number; correct: number }>();
+  let totalAttempts = 0;
+  let correct = 0;
+  let incorrect = 0;
+  let partial = 0;
+  const recent: Array<{
+    attemptId: string;
+    practiceQuestionId: string;
+    variantType: string;
+    snippet: string;
+    result: string;
+    submittedAt: string;
+  }> = [];
+
+  for (const q of questions) {
+    const attempts = store.getAttemptsForQuestion(q.id);
+    for (const a of attempts) {
+      totalAttempts += 1;
+      if (a.result === 'correct') correct += 1;
+      else if (a.result === 'incorrect') incorrect += 1;
+      else partial += 1;
+      const bucket = byType.get(q.variantType) ?? { attempted: 0, correct: 0 };
+      bucket.attempted += 1;
+      if (a.result === 'correct') bucket.correct += 1;
+      byType.set(q.variantType, bucket);
+      recent.push({
+        attemptId: a.id,
+        practiceQuestionId: q.id,
+        variantType: q.variantType,
+        snippet: (q.prompt ?? q.questionText ?? '').slice(0, 80),
+        result: a.result,
+        submittedAt: a.submittedAt,
+      });
+    }
+  }
+
+  recent.sort((x, y) => y.submittedAt.localeCompare(x.submittedAt));
+
+  const typeStats = [...byType.entries()]
+    .map(([variantType, b]) => ({
+      variantType,
+      attempted: b.attempted,
+      correct: b.correct,
+      accuracy: b.attempted ? Number((b.correct / b.attempted).toFixed(2)) : 0,
+    }))
+    .sort((x, y) => y.attempted - x.attempted);
+
+  const summary = {
+    totalQuestions: questions.length,
+    totalAttempts,
+    correct,
+    incorrect,
+    partial,
+    accuracy: totalAttempts ? Number((correct / totalAttempts).toFixed(2)) : 0,
+  };
+
+  res.json(
+    ok({
+      studentId: student.id,
+      summary,
+      byType: typeStats,
+      weakPoints: store.getWeakPoints(student.id),
+      recent: recent.slice(0, 15),
+    }),
+  );
+});
+
 app.post('/api/v1/sessions', (req, res) => {
   const { studentId, sessionType, sourceType } = req.body ?? {};
   if (!store.getStudent(studentId)) {

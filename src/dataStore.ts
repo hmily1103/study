@@ -293,6 +293,16 @@ class InMemoryDataStore {
       .map((question) => question.prompt ?? question.questionText);
   }
 
+  /** 某学生的全部练习题（用于进度聚合） */
+  getQuestionsForStudent(studentId: string): PracticeQuestion[] {
+    return [...this.practiceQuestions.values()].filter((q) => q.studentId === studentId);
+  }
+
+  /** 某道题的全部作答记录（用于进度聚合） */
+  getAttemptsForQuestion(practiceQuestionId: string): PracticeAttempt[] {
+    return this.practiceAttempts.get(practiceQuestionId) ?? [];
+  }
+
   addPracticeAttempt(input: Omit<PracticeAttempt, 'id' | 'submittedAt'>): PracticeAttempt {
     const attempt: PracticeAttempt = {
       id: randomUUID(),
