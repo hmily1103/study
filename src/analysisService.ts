@@ -2,6 +2,7 @@ import { analyzeQuestion as analyzeQuestionMock, generatePracticeSet, type Pract
 import { getMaskedApiKey, loadLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
+import { randomUUID } from 'node:crypto';
 import { store, PracticeQuestionOption } from './dataStore.js';
 
 export interface AnalysisResult {
@@ -498,6 +499,8 @@ export interface PracticeGenerationParams {
   knowledgePoints: string[];
   originalQuestionText: string;
   targetCount?: number;
+  difficultyHint?: DifficultyLevel;
+  weakPoints?: string[];
 }
 
 function normalizePracticeOption(raw: unknown): PracticeQuestionOption | null {
@@ -541,7 +544,84 @@ function normalizePracticeItem(raw: unknown): PracticeSeed | null {
   };
 }
 
-function buildPracticePrompt(originalQuestionText: string, questionType: string, knowledgePoints: string[], targetCount: number): string {
+function isCloze(questionType: string): boolean {
+  return /完形|cloze/i.test(questionType || '');
+}
+
+function normalizeClozeSeeds(parsed: Record<string, unknown>, difficultyHint?: DifficultyLevel): PracticeSeed[] {
+  const cloze = parsed?.cloze;
+  if (!cloze || typeof cloze !== 'object') return [];
+  const clozeObj = cloze as Record<string, unknown>;
+  const passage = String(clozeObj.passage ?? '').trim();
+  const rawBlanks = Array.isArray(clozeObj.blanks) ? (clozeObj.blanks as unknown[]) : [];
+  const groupId = randomUUID();
+  const seeds: PracticeSeed[] = [];
+  rawBlanks.forEach((rb, i) => {
+    const r = (rb ?? {}) as Record<string, unknown>;
+    const options = (Array.isArray(r.options) ? (r.options as unknown[]) : [])
+      .map(normalizePracticeOption)
+      .filter((o): o is PracticeQuestionOption => o !== null);
+    if (options.length < 2) return;
+    let correct = String(r.correctOption ?? '').trim().toUpperCase();
+    if (!['A', 'B', 'C', 'D'].includes(correct)) {
+      const m = String(r.explanation ?? '').match(/\b([A-D])\b/);
+      correct = m ? m[1] : options[0].label;
+    }
+    const blankIndex = Number(r.blankId ?? i + 1);
+    seeds.push({
+      prompt: `第${blankIndex}空`,
+      options,
+      correctOption: correct as 'A' | 'B' | 'C' | 'D',
+      difficulty: normalizeDifficulty(difficultyHint),
+      variantType: 'cloze',
+      answerReference: `${correct}.`,
+      explanation: String(r.explanation ?? '').trim(),
+      clozeGroupId: groupId,
+      clozePassage: passage,
+      blankIndex,
+    });
+  });
+  return seeds;
+}
+
+function buildPracticePrompt(
+  originalQuestionText: string,
+  questionType: string,
+  knowledgePoints: string[],
+  targetCount: number,
+  difficultyHint?: DifficultyLevel,
+  weakPoints?: string[],
+): string {
+  const isC = isCloze(questionType);
+  if (isC) {
+    const weakText = weakPoints && weakPoints.length ? weakPoints.join('、') : '（无特定薄弱点，正常分布）';
+    return [
+      '你是初中英语陪练老师。学生刚做了一篇完形填空，现在你要基于同样的主题和难度，原创一篇【新的完形填空】练习题（不要照抄原文，内容不同但主题/难度相近）。',
+      '要求：',
+      '1. 题型：完形填空（语篇，每个空从 A/B/C/D 四个选项中选一个最佳答案，不要把答案直接写进文章）。',
+      '2. 文章长度适中（约 150-220 词），用 ___N___ 标记第 N 个空（N 从 1 开始连续编号）。',
+      `3. 共设置 ${targetCount} 个空。`,
+      '4. 每个空给出 4 个选项（A/B/C/D），其中只有一个正确；干扰项必须在本题语境下明显错误，不得出现第二个也说得通的答案。',
+      `5. 难度：${difficultyHint || 'basic'}（basic=基础 / medium=中等 / advanced=较难）。`,
+      `6. 尽量把空设置在学生薄弱知识点上：${weakText}（若没有则正常分布）。`,
+      '7. 每个空附简短讲解（为什么选它、为什么排除其他）。',
+      '',
+      '只返回合法 JSON，不要任何 Markdown 或多余文字。结构如下：',
+      '{',
+      '  "cloze": {',
+      '    "title": "完形填空练习",',
+      '    "passage": "文章正文，空用 ___1___ ___2___ 这样标记……",',
+      '    "blanks": [',
+      '      { "blankId": "1", "options": [{"label":"A","text":"选项文本"},{"label":"B","text":"选项文本"},{"label":"C","text":"选项文本"},{"label":"D","text":"选项文本"}], "correctOption": "正确选项字母", "explanation": "这个空的答案与解析" }',
+      '    ]',
+      '  }',
+      '}',
+      '',
+      '学生原题/材料（仅作主题与难度参考，不要照抄）：',
+      originalQuestionText || '（无原文）',
+    ].join('\n');
+  }
+  const weakText = weakPoints && weakPoints.length ? weakPoints.join('、') : '相关基础知识点';
   return [
     '你是初中英语陪练老师，要基于学生刚做过的题，现场出一组同类型、同主题的配套练习题。',
     '要求：',
@@ -550,6 +630,7 @@ function buildPracticePrompt(originalQuestionText: string, questionType: string,
     '3. 如果是阅读理解，请基于下面的原文材料，再出几道紧扣原文细节/主旨的单选题（不要重复原文已给的题目）。',
     '4. 如果是语法/词汇题，请出同知识点的新题。',
     `5. 共出 ${targetCount} 道，每题 4 个选项（A/B/C/D），并给出正确选项字母与解析。`,
+    `6. 难度：${difficultyHint || 'basic'}（basic=基础 / medium=中等 / advanced=较难）；尽量覆盖学生薄弱知识点：${weakText}。`,
     '',
     '只返回合法 JSON，不要任何 Markdown 或多余文字。结构如下：',
     '{',
@@ -574,8 +655,11 @@ async function requestPracticeGeneration(provider: string, apiKey: string, model
     provider === 'deepseek'
       ? 'https://api.deepseek.com/v1/chat/completions'
       : 'https://api.openai.com/v1/chat/completions';
-  const targetCount = params.targetCount ?? 3;
-  const systemText = '你是中考英语题库出题助手。根据用户提供的原题和题型，生成同类型同主题的配套练习题。只返回合法 JSON，不要任何 Markdown 或多余文字。';
+  const isC = isCloze(params.questionType);
+  const targetCount = params.targetCount ?? (isC ? 8 : 3);
+  const systemText = isC
+    ? '你是中考英语完形填空出题助手。根据学生原题的主题与难度，原创新的完形填空练习题。只返回合法 JSON，不要任何 Markdown 或多余文字。'
+    : '你是中考英语题库出题助手。根据用户提供的原题和题型，生成同类型同主题的配套练习题。只返回合法 JSON，不要任何 Markdown 或多余文字。';
 
   const callOnce = async (): Promise<PracticeSeed[]> => {
     const response = await fetch(url, {
@@ -589,7 +673,7 @@ async function requestPracticeGeneration(provider: string, apiKey: string, model
         temperature: 0,
         messages: [
           { role: 'system', content: systemText },
-          { role: 'user', content: buildPracticePrompt(params.originalQuestionText, params.questionType, params.knowledgePoints, targetCount) },
+          { role: 'user', content: buildPracticePrompt(params.originalQuestionText, params.questionType, params.knowledgePoints, targetCount, params.difficultyHint, params.weakPoints) },
         ],
         response_format: { type: 'json_object' },
       }),
@@ -603,6 +687,7 @@ async function requestPracticeGeneration(provider: string, apiKey: string, model
     const text = payload.choices?.[0]?.message?.content;
     if (!text) throw new Error('practice generation response did not include content');
     const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (isC) return normalizeClozeSeeds(parsed, params.difficultyHint);
     const items = Array.isArray(parsed.practiceQuestions) ? (parsed.practiceQuestions as unknown[]) : [];
     return items.map(normalizePracticeItem).filter((s): s is PracticeSeed => s !== null);
   };

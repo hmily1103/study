@@ -76,9 +76,12 @@ export interface PracticeQuestion {
   options: PracticeQuestionOption[];
   correctOption: 'A' | 'B' | 'C' | 'D';
   difficulty: DifficultyLevel;
-  variantType: 'basic' | 'similar' | 'advanced';
+  variantType: 'basic' | 'similar' | 'advanced' | 'cloze';
   answerReference: string;
   explanation: string;
+  clozeGroupId?: string;
+  clozePassage?: string;
+  blankIndex?: number;
   createdAt: string;
 }
 

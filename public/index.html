@@ -105,6 +105,11 @@
       button.option-btn.correct { border-color: var(--success); background: #edf8f1; color: var(--success); }
       button.option-btn.wrong { border-color: var(--danger); background: #fff1ed; color: var(--danger); }
       button.option-btn:disabled { cursor: default; opacity: 1; }
+      .cloze-passage { line-height: 2.1; font-size: 15px; margin-top: 10px; }
+      .cloze-slot { display: inline; }
+      .cloze-mark { color: var(--info); font-weight: 600; margin: 0 3px; }
+      .cloze-opts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 0 4px; vertical-align: middle; }
+      button.cloze-opt { width: auto; display: inline-block; padding: 2px 10px; font-size: 13px; margin: 3px 0; }
       .button-row { display: flex; flex-wrap: wrap; gap: 10px; }
       .card {
         border: 1px solid var(--line);
@@ -584,39 +589,48 @@
 
       function renderPracticeQuestions() {
         $('practicePanel').style.display = 'block';
-        $('practicePanel').innerHTML = `
-          <h3>本轮练习题</h3>
-          ${state.practiceQuestions.map((q, index) => {
-            const result = state.latestResults[q.practiceQuestionId];
-            return `
-              <div class="card" style="margin-top: 10px;">
-                <div><strong>${index + 1}. ${q.prompt || q.questionText}</strong></div>
-                <div>
-                  <span class="tag">难度：${q.difficulty}</span>
-                  <span class="tag">类型：${q.variantType}</span>
-                </div>
-                <div class="stack" style="margin-top: 12px;">
-                  ${q.options.map((option) => {
-                    let className = 'option-btn';
-                    if (result) {
-                      if (option.label === result.correctOption) className += ' correct';
-                      if (option.label === result.selectedOption && !result.isCorrect) className += ' wrong';
-                    }
-                    return `<button class="${className}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${option.label}. ${option.text}</button>`;
-                  }).join('')}
-                </div>
-                ${result ? `
-                  <div class="result-box">
-                    <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
-                    <div>你的答案：${result.selectedOption}</div>
-                    <div>正确答案：${result.correctOption}</div>
-                    <div>讲解：${result.explanation}</div>
-                  </div>
-                ` : ''}
+        const singleQs = state.practiceQuestions.filter((q) => !q.clozeGroupId);
+        const groups = {};
+        state.practiceQuestions.forEach((q) => {
+          if (q.clozeGroupId) {
+            (groups[q.clozeGroupId] = groups[q.clozeGroupId] || []).push(q);
+          }
+        });
+
+        const singleHtml = singleQs.map((q, index) => {
+          const result = state.latestResults[q.practiceQuestionId];
+          return `
+            <div class="card" style="margin-top: 10px;">
+              <div><strong>${index + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong></div>
+              <div>
+                <span class="tag">难度：${q.difficulty}</span>
+                <span class="tag">类型：${q.variantType}</span>
               </div>
-            `;
-          }).join('')}
-        `;
+              <div class="stack" style="margin-top: 12px;">
+                ${q.options.map((option) => {
+                  let className = 'option-btn';
+                  if (result) {
+                    if (option.label === result.correctOption) className += ' correct';
+                    if (option.label === result.selectedOption && !result.isCorrect) className += ' wrong';
+                  }
+                  return `<button class="${className}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${option.label}. ${escapeHtml(option.text)}</button>`;
+                }).join('')}
+              </div>
+              ${result ? `
+                <div class="result-box">
+                  <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
+                  <div>你的答案：${result.selectedOption}</div>
+                  <div>正确答案：${result.correctOption}</div>
+                  <div>讲解：${escapeHtml(result.explanation)}</div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        const clozeHtml = Object.values(groups).map((qs) => renderClozeGroup(qs)).join('');
+
+        $('practicePanel').innerHTML = `<h3>本轮练习题</h3>${singleHtml}${clozeHtml}`;
 
         document.querySelectorAll('[data-question-id]').forEach((button) => {
           button.addEventListener('click', async (event) => {
@@ -624,6 +638,37 @@
             await submitAnswer(target.dataset.questionId, target.dataset.option);
           });
         });
+      }
+
+      function renderClozeGroup(qs) {
+        const passage = qs[0] && qs[0].clozePassage ? qs[0].clozePassage : '';
+        const byIndex = {};
+        qs.forEach((q) => { byIndex[q.blankIndex] = q; });
+        const tokens = passage.split(/___\s*(\d+)\s*___/);
+        let html = '';
+        tokens.forEach((tok, i) => {
+          if (i % 2 === 0) {
+            html += escapeHtml(tok);
+          } else {
+            const idx = Number(tok);
+            const q = byIndex[idx];
+            if (!q) { html += `___${tok}___`; return; }
+            const result = state.latestResults[q.practiceQuestionId];
+            const opts = q.options.map((option) => {
+              let cls = 'option-btn cloze-opt';
+              if (result) {
+                if (option.label === result.correctOption) cls += ' correct';
+                if (option.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
+              }
+              return `<button class="${cls}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${option.label}. ${escapeHtml(option.text)}</button>`;
+            }).join('');
+            const res = result
+              ? `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div><div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation)}</div></div>`
+              : '';
+            html += `<span class="cloze-slot"><b class="cloze-mark">（${idx}）</b><span class="cloze-opts">${opts}</span>${res}</span>`;
+          }
+        });
+        return `<div class="card" style="margin-top:10px;"><h4>完形填空练习（${qs.length} 空）</h4><div class="cloze-passage">${html}</div></div>`;
       }
 
       function renderStrategy(data) {

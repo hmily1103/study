@@ -629,11 +629,21 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
     const seenPrompts = store.getSeenQuestionPrompts(studentId, analysisId);
     const prioritizeBasics = Boolean(weakPoint && weakPoint.wrongCount >= weakPoint.correctCount && weakPoint.practiceCount >= 2);
 
+    const readiness = strategy?.difficultyReadinessScore ?? 0;
+    const difficultyHint = readiness >= 2 ? 'advanced' : readiness >= 1 ? 'medium' : 'basic';
+    const isClozeQ = /完形|cloze/i.test(analysis.questionType || '');
+    const weakPoints = store.getWeakPoints(studentId)
+      .filter((w) => w.wrongCount > w.correctCount)
+      .map((w) => w.knowledgePoint)
+      .slice(0, 6);
+
     const selectedQuestions = await generatePracticeQuestions({
       questionType: analysis.questionType,
       knowledgePoints: analysis.knowledgePoints,
       originalQuestionText: analysis.originalQuestionText ?? '',
-      targetCount: 3,
+      targetCount: isClozeQ ? 8 : 3,
+      difficultyHint,
+      weakPoints,
     });
 
     const created = store.createPracticeQuestions({
@@ -648,6 +658,9 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
         variantType: question.variantType,
         answerReference: question.answerReference,
         explanation: question.explanation,
+        ...(question.clozeGroupId
+          ? { clozeGroupId: question.clozeGroupId, clozePassage: question.clozePassage, blankIndex: question.blankIndex }
+          : {}),
       })),
     });
 
@@ -667,6 +680,9 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
           options: question.options,
           difficulty: question.difficulty,
           variantType: question.variantType,
+          ...(question.clozeGroupId
+            ? { clozeGroupId: question.clozeGroupId, clozePassage: question.clozePassage, blankIndex: question.blankIndex }
+            : {}),
         })),
       }),
     );
