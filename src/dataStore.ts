@@ -168,7 +168,7 @@ function createDefaultStrategyProfile(studentId: string): StudentStrategyProfile
   };
 }
 
-class InMemoryDataStore {
+export class InMemoryDataStore {
   constructor() {
     this.hydrate();
   }
@@ -216,10 +216,56 @@ class InMemoryDataStore {
   }
 
   removeStudent(studentId: string): void {
+    // 主记录与画像
     this.students.delete(studentId);
     this.strategyProfiles.delete(studentId);
     this.weakPoints.delete(studentId);
     this.strategyLogs.delete(studentId);
+
+    // 会话及其讲解事件（explanationEvents 按 sessionId 索引）
+    const sessionIds = [...this.sessions.values()]
+      .filter((s) => s.studentId === studentId)
+      .map((s) => s.id);
+    sessionIds.forEach((id) => this.explanationEvents.delete(id));
+    sessionIds.forEach((id) => this.sessions.delete(id));
+
+    // 分析（按 studentId）
+    [...this.analyses.values()]
+      .filter((a) => a.studentId === studentId)
+      .forEach((a) => this.analyses.delete(a.id));
+
+    // 练习题及其作答记录、已处理标记（practiceAttempts 按 practiceQuestionId 索引）
+    const questionIds = [...this.practiceQuestions.values()]
+      .filter((q) => q.studentId === studentId)
+      .map((q) => q.id);
+    for (const [qid, attempts] of this.practiceAttempts) {
+      if (questionIds.includes(qid) || attempts.some((a) => a.studentId === studentId)) {
+        attempts.forEach((a) => this.processedAttemptIds.delete(a.id));
+        this.practiceAttempts.delete(qid);
+      }
+    }
+    questionIds.forEach((id) => this.practiceQuestions.delete(id));
+
+    // 错题本（按 studentId）
+    [...this.wrongBookEntries.values()]
+      .filter((e) => e.studentId === studentId)
+      .forEach((e) => this.wrongBookEntries.delete(e.id));
+  }
+
+  /** 统计某学生的运行期数据量，供多学生管理 UI 展示练习量 */
+  getStudentDataCounts(studentId: string): {
+    sessions: number;
+    analyses: number;
+    questions: number;
+    attempts: number;
+    wrongBook: number;
+  } {
+    const sessions = [...this.sessions.values()].filter((s) => s.studentId === studentId).length;
+    const analyses = [...this.analyses.values()].filter((a) => a.studentId === studentId).length;
+    const questions = [...this.practiceQuestions.values()].filter((q) => q.studentId === studentId);
+    const attempts = questions.reduce((sum, q) => sum + (this.practiceAttempts.get(q.id)?.length ?? 0), 0);
+    const wrongBook = [...this.wrongBookEntries.values()].filter((e) => e.studentId === studentId).length;
+    return { sessions, analyses, questions: questions.length, attempts, wrongBook };
   }
 
   getStudent(studentId: string): Student | undefined {

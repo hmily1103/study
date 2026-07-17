@@ -380,7 +380,7 @@
 
       <!-- ============ 视图二：学生信息模块 ============ -->
       <section id="view-student" class="view parent-only">
-        <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。保存后会本地持久化，主页只需从下拉里选人即可。默认面向辽宁初中/中考英语，可按学生实际年级调整，之后生成的题目会自动贴合该学段。</p>
+        <p class="subhead">在这里集中管理学生档案：新建、切换、修改、删除。下拉里会显示每个学生的练习量（练X题 / 错Y道），方便你判断要不要保留。保存后会本地持久化，主页只需从下拉里选人即可。删除学生会一并清空其全部练习、分析与错题本数据。默认面向辽宁初中/中考英语，可按学生实际年级调整，之后生成的题目会自动贴合该学段。</p>
         <section class="panel stack single">
           <div>
             <h2>学生档案</h2>
@@ -1505,7 +1505,10 @@
         sel.innerHTML =
           '<option value="">＋ 新建学生</option>' +
           state.studentList
-            .map((s) => `<option value="${s.id}">${s.name}（${s.region}·${s.gradeStage}）</option>`)
+            .map((s) => {
+              const c = s.dataCounts || { questions: 0, wrongBook: 0 };
+              return `<option value="${s.id}">${s.name}（${s.region || ''}·${s.gradeStage || ''}）· 练${c.questions}题/错${c.wrongBook}道</option>`;
+            })
             .join('');
         if (keepId && state.studentList.some((s) => s.id === keepId)) {
           sel.value = keepId;
@@ -1603,12 +1606,13 @@
           setStatus('当前是新建学生，无需删除。');
           return;
         }
-        if (!confirm('确定删除该学生？本次服务运行内的练习记录将清空。')) return;
+        if (!confirm('确定删除该学生？其所有练习记录、分析、错题本数据将一并永久清空（不可恢复）。')) return;
         try {
           await api(`/api/v1/students/${id}`, 'DELETE');
           state.studentId = '';
+          state.collectedSet = new Set();
           await loadStudentList();
-          setStatus('已删除该学生。');
+          setStatus('已删除该学生，相关练习 / 分析 / 错题数据已全部清空。');
         } catch (error) {
           alert(error.message);
         }

@@ -87,7 +87,11 @@ app.get('/', (_req, res) => {
 });
 
 app.get('/api/v1/students', (_req, res) => {
-  res.json(ok({ students: loadStudents() }));
+  const students = loadStudents().map((s) => ({
+    ...s,
+    dataCounts: store.getStudentDataCounts(s.id),
+  }));
+  res.json(ok({ students }));
 });
 
 app.post('/api/v1/students', (req, res) => {
