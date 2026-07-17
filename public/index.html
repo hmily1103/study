@@ -123,6 +123,8 @@
       .gap-filled.wrong { background: #fff1ed; color: var(--danger); }
       textarea.task-input { width: 100%; padding: 8px 10px; font-size: 14px; border: 1px solid var(--line); border-radius: 10px; font-family: inherit; resize: vertical; }
       .button-row { display: flex; flex-wrap: wrap; gap: 10px; }
+      .auto-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 6px; cursor: pointer; }
+      .auto-toggle input { width: auto; margin: 0; }
       .card {
         border: 1px solid var(--line);
         border-radius: 16px;
@@ -289,6 +291,7 @@
               <label>学生补充
                 <input id="studentComment" value="我总是分不清一般过去时" />
               </label>
+              <label class="auto-toggle"><input type="checkbox" id="autoAnalyzeChk" checked /> 粘贴后自动分析（省去手动点按钮）</label>
               <div class="button-row" style="margin-top:12px;">
                 <button id="analyzeBtn">分析并讲解</button>
                 <button id="hintBtn" class="secondary">记录：先看提示</button>
@@ -490,6 +493,8 @@
         smartResults: {},
         smartItems: [],
         mode: 'parent',
+        analyzing: false,
+        lastAnalyzedText: '',
       };
 
       const $ = (id) => document.getElementById(id);
@@ -1147,6 +1152,7 @@
         state.practiceQuestions = [];
         state.answeredQuestionIds = new Set();
         state.latestResults = {};
+        state.lastAnalyzedText = '';
         $('analysisPanel').style.display = 'none';
         $('practicePanel').style.display = 'none';
         renderState();
@@ -1271,12 +1277,21 @@
         }
       });
 
-      $('analyzeBtn').addEventListener('click', async () => {
+      async function analyzeQuestion(opts = {}) {
+        const { silent = false, force = false } = opts;
+        if (!state.studentId) {
+          if (!silent) alert('请先在主页「当前学生」里选择一个学生（没有的话到「学生信息」页新建）');
+          return false;
+        }
+        const text = $('questionText').value.trim();
+        if (!text) {
+          if (!silent) alert('请先粘贴或输入题目内容');
+          return false;
+        }
+        if (state.analyzing) return false;
+        if (!force && text === state.lastAnalyzedText) return false; // 同一题已分析过，避免重复调用
+        state.analyzing = true;
         try {
-          if (!state.studentId) {
-            alert('请先在主页「当前学生」里选择一个学生（没有的话到「学生信息」页新建）');
-            return;
-          }
           await ensureSessionExists();
           const data = await api('/api/v1/question-analyses', 'POST', {
             studentId: state.studentId,
@@ -1285,16 +1300,44 @@
             studentComment: $('studentComment').value,
           });
           state.analysisId = data.analysisId;
+          state.lastAnalyzedText = text;
           state.practiceQuestions = [];
           state.answeredQuestionIds = new Set();
           state.latestResults = {};
           renderState();
           renderPracticeSummary();
           renderAnalysis(data);
+          return true;
         } catch (error) {
-          alert(error.message);
+          if (!silent) alert(error.message);
+          return false;
+        } finally {
+          state.analyzing = false;
         }
+      }
+
+      function getAutoAnalyze() {
+        const chk = $('autoAnalyzeChk');
+        return chk ? chk.checked : true;
+      }
+
+      (function initAutoAnalyze() {
+        const chk = $('autoAnalyzeChk');
+        if (!chk) return;
+        const saved = localStorage.getItem('autoAnalyze');
+        if (saved !== null) chk.checked = saved === '1';
+        chk.addEventListener('change', () => localStorage.setItem('autoAnalyze', chk.checked ? '1' : '0'));
+      })();
+
+      // 粘贴即分析：从网上/资料复制题目贴进来后，自动触发讲解（默认开，开关记忆在本地）
+      let pasteTimer = null;
+      $('questionText')?.addEventListener('paste', () => {
+        if (!getAutoAnalyze()) return;
+        clearTimeout(pasteTimer);
+        pasteTimer = setTimeout(() => analyzeQuestion({ silent: true }), 700);
       });
+
+      $('analyzeBtn').addEventListener('click', () => analyzeQuestion({ force: true }));
 
       $('hintBtn').addEventListener('click', async () => {
         if (!state.analysisId) return alert('请先分析题目');
