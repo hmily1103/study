@@ -1,18 +1,23 @@
-import { PracticeQuestionOption } from './dataStore.js';
+import { PracticeQuestionOption, OptionLabel, PracticeVariantType, PracticeAnswerMode } from './dataStore.js';
 import type { AnalysisResult } from './analysisService.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
 
 export interface PracticeSeed {
   prompt: string;
   options: PracticeQuestionOption[];
-  correctOption: 'A' | 'B' | 'C' | 'D';
+  correctOption: OptionLabel | '';
   difficulty: DifficultyLevel;
-  variantType: 'basic' | 'similar' | 'advanced' | 'cloze';
+  variantType: PracticeVariantType;
   answerReference: string;
   explanation: string;
   clozeGroupId?: string;
   clozePassage?: string;
   blankIndex?: number;
+  answerMode?: PracticeAnswerMode;
+  correctAnswer?: string;
+  acceptableAnswers?: string[];
+  referenceAnswer?: string;
+  hintWord?: string;
 }
 
 export interface PracticeSelectionOptions {

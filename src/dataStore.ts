@@ -62,10 +62,25 @@ export interface QuestionAnalysis {
   createdAt: string;
 }
 
+export type OptionLabel = 'A' | 'B' | 'C' | 'D' | 'E';
+
 export interface PracticeQuestionOption {
-  label: 'A' | 'B' | 'C' | 'D';
+  label: OptionLabel;
   text: string;
 }
+
+export type PracticeVariantType =
+  | 'basic'
+  | 'similar'
+  | 'advanced'
+  | 'cloze'
+  | 'reading'
+  | 'sentence'
+  | 'gapfill'
+  | 'task'
+  | 'writing';
+
+export type PracticeAnswerMode = 'choice' | 'text' | 'reference';
 
 export interface PracticeQuestion {
   id: string;
@@ -74,14 +89,21 @@ export interface PracticeQuestion {
   questionText: string;
   prompt?: string;
   options: PracticeQuestionOption[];
-  correctOption: 'A' | 'B' | 'C' | 'D';
+  correctOption: OptionLabel | '';
   difficulty: DifficultyLevel;
-  variantType: 'basic' | 'similar' | 'advanced' | 'cloze';
+  variantType: PracticeVariantType;
   answerReference: string;
   explanation: string;
+  // 通用篇章分组机制（完形/阅读/五选四/语篇填空/任务型共用）
   clozeGroupId?: string;
   clozePassage?: string;
   blankIndex?: number;
+  // 作答方式与文本题字段
+  answerMode?: PracticeAnswerMode;
+  correctAnswer?: string;
+  acceptableAnswers?: string[];
+  referenceAnswer?: string;
+  hintWord?: string;
   createdAt: string;
 }
 
@@ -92,7 +114,7 @@ export interface PracticeAttempt {
   answerText?: string;
   result: 'correct' | 'incorrect' | 'partial';
   confidenceLevel?: 'low' | 'medium' | 'high';
-  selectedOption?: 'A' | 'B' | 'C' | 'D';
+  selectedOption?: OptionLabel;
   submittedAt: string;
 }
 

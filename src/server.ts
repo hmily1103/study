@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 
-import { analyzeQuestion, extractQuestionBank, generateBankQuestions, generatePracticeQuestions, getAnalysisRuntimeStatus } from './analysisService.js';
+import { analyzeQuestion, extractQuestionBank, generateBankQuestions, generatePracticeQuestions, getAnalysisRuntimeStatus, classifyPracticeType, defaultCountForKind } from './analysisService.js';
 import { store } from './dataStore.js';
 import { clearLlmRuntimeConfig, loadLlmRuntimeConfig, saveLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
@@ -631,7 +631,7 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
 
     const readiness = strategy?.difficultyReadinessScore ?? 0;
     const difficultyHint = readiness >= 2 ? 'advanced' : readiness >= 1 ? 'medium' : 'basic';
-    const isClozeQ = /完形|cloze/i.test(analysis.questionType || '');
+    const kind = classifyPracticeType(analysis.questionType || '');
     const weakPoints = store.getWeakPoints(studentId)
       .filter((w) => w.wrongCount > w.correctCount)
       .map((w) => w.knowledgePoint)
@@ -641,7 +641,7 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
       questionType: analysis.questionType,
       knowledgePoints: analysis.knowledgePoints,
       originalQuestionText: analysis.originalQuestionText ?? '',
-      targetCount: isClozeQ ? 8 : 3,
+      targetCount: defaultCountForKind(kind),
       difficultyHint,
       weakPoints,
     });
@@ -658,6 +658,11 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
         variantType: question.variantType,
         answerReference: question.answerReference,
         explanation: question.explanation,
+        answerMode: question.answerMode,
+        ...(question.correctAnswer !== undefined ? { correctAnswer: question.correctAnswer } : {}),
+        ...(question.acceptableAnswers ? { acceptableAnswers: question.acceptableAnswers } : {}),
+        ...(question.referenceAnswer !== undefined ? { referenceAnswer: question.referenceAnswer } : {}),
+        ...(question.hintWord ? { hintWord: question.hintWord } : {}),
         ...(question.clozeGroupId
           ? { clozeGroupId: question.clozeGroupId, clozePassage: question.clozePassage, blankIndex: question.blankIndex }
           : {}),
@@ -667,12 +672,15 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
     res.json(
       ok({
         sessionStage: 'practice_generated',
+        practiceKind: kind,
         strategyUsed: strategy,
         selectionMeta: {
           prioritizeBasics,
           seenPromptCount: seenPrompts.length,
           generatedBy: 'llm',
         },
+        // 注意：correctOption / correctAnswer 作答前一律不下发（防偷看）；
+        // 书面表达/开放题的 referenceAnswer 也不预发，作答提交后再返回。
         questions: created.map((question) => ({
           practiceQuestionId: question.id,
           prompt: question.prompt,
@@ -680,6 +688,8 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
           options: question.options,
           difficulty: question.difficulty,
           variantType: question.variantType,
+          answerMode: question.answerMode ?? 'choice',
+          ...(question.hintWord ? { hintWord: question.hintWord } : {}),
           ...(question.clozeGroupId
             ? { clozeGroupId: question.clozeGroupId, clozePassage: question.clozePassage, blankIndex: question.blankIndex }
             : {}),
@@ -691,8 +701,17 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
   }
 });
 
+// 文本作答宽松归一：去首尾空白、转小写、去两端标点、压缩内部空白。
+function normalizeTextAnswer(s: string): string {
+  return String(s ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^[\s"'.,!?;:()\[\]，。！？、；：""''（）]+|[\s"'.,!?;:()\[\]，。！？、；：""''（）]+$/g, '')
+    .replace(/\s+/g, ' ');
+}
+
 app.post('/api/v1/practice-attempts', (req, res) => {
-  const { practiceQuestionId, studentId, selectedOption, confidenceLevel } = req.body ?? {};
+  const { practiceQuestionId, studentId, selectedOption, answerText, confidenceLevel } = req.body ?? {};
   const practiceQuestion = store.getPracticeQuestion(practiceQuestionId);
 
   if (!practiceQuestion || practiceQuestion.studentId !== studentId) {
@@ -700,20 +719,46 @@ app.post('/api/v1/practice-attempts', (req, res) => {
     return;
   }
 
-  const selected = String(selectedOption ?? '').toUpperCase() as 'A' | 'B' | 'C' | 'D';
-  const isCorrect = selected === practiceQuestion.correctOption;
+  const mode = practiceQuestion.answerMode ?? 'choice';
+  let result: 'correct' | 'incorrect' | 'partial';
+  let isCorrect: boolean;
+  let selected: 'A' | 'B' | 'C' | 'D' | 'E' | undefined;
+  let storedAnswerText: string;
+
+  if (mode === 'reference') {
+    // 开放题/书面表达：不判对错，记为 partial，返回参考答案供对照。
+    result = 'partial';
+    isCorrect = false;
+    storedAnswerText = String(answerText ?? '');
+  } else if (mode === 'text') {
+    // 填空/简答：与正确答案做宽松匹配。
+    const got = normalizeTextAnswer(String(answerText ?? ''));
+    const candidates = [practiceQuestion.correctAnswer, ...(practiceQuestion.acceptableAnswers ?? [])]
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map(normalizeTextAnswer);
+    isCorrect = got.length > 0 && candidates.some((c) => c === got);
+    result = isCorrect ? 'correct' : 'incorrect';
+    storedAnswerText = String(answerText ?? '');
+  } else {
+    // 选择题
+    selected = String(selectedOption ?? '').toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+    isCorrect = selected === practiceQuestion.correctOption;
+    result = isCorrect ? 'correct' : 'incorrect';
+    storedAnswerText = selected;
+  }
 
   const attempt = store.addPracticeAttempt({
     practiceQuestionId,
     studentId,
     selectedOption: selected,
-    answerText: selected,
-    result: isCorrect ? 'correct' : 'incorrect',
+    answerText: storedAnswerText,
+    result,
     confidenceLevel,
   });
 
+  // 参考题不计入弱项统计（无法客观判分，避免污染画像）。
   const primaryKnowledgePoint = store.getAnalysis(practiceQuestion.analysisId)?.knowledgePoints[0];
-  if (primaryKnowledgePoint) {
+  if (primaryKnowledgePoint && mode !== 'reference') {
     store.updateWeakPoint(studentId, primaryKnowledgePoint, isCorrect);
   }
 
@@ -722,8 +767,12 @@ app.post('/api/v1/practice-attempts', (req, res) => {
       recorded: true,
       sessionStage: 'practicing',
       attempt,
+      answerMode: mode,
+      result,
       isCorrect,
       correctOption: practiceQuestion.correctOption,
+      correctAnswer: practiceQuestion.correctAnswer ?? '',
+      referenceAnswer: practiceQuestion.referenceAnswer ?? '',
       answerReference: practiceQuestion.answerReference,
       explanation: practiceQuestion.explanation,
     }),

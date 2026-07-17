@@ -110,6 +110,18 @@
       .cloze-mark { color: var(--info); font-weight: 600; margin: 0 3px; }
       .cloze-opts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 0 4px; vertical-align: middle; }
       button.cloze-opt { width: auto; display: inline-block; padding: 2px 10px; font-size: 13px; margin: 3px 0; }
+      .reading-passage { line-height: 1.9; font-size: 15px; margin: 8px 0 4px; padding: 10px 12px; background: #fbf7ef; border-radius: 10px; border: 1px solid var(--line); }
+      .writing-prompt { line-height: 1.8; font-size: 15px; margin: 8px 0; padding: 10px 12px; background: #fbf7ef; border-radius: 10px; border: 1px solid var(--line); }
+      .sent-legend { margin: 8px 0; padding: 10px 12px; background: #f4f8ff; border-radius: 10px; border: 1px solid var(--line); }
+      .sent-legend-item { font-size: 14px; line-height: 1.7; }
+      .gap-slot { display: inline; }
+      .gap-hint { color: var(--muted); font-size: 12px; margin: 0 3px; }
+      .gap-input { width: 90px; padding: 2px 6px; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; margin: 0 3px; }
+      button.gap-submit, button.text-submit-btn { width: auto; display: inline-block; padding: 3px 12px; font-size: 13px; }
+      .gap-filled { padding: 1px 8px; border-radius: 6px; font-weight: 600; margin: 0 3px; }
+      .gap-filled.correct { background: #eaf7ee; color: var(--success); }
+      .gap-filled.wrong { background: #fff1ed; color: var(--danger); }
+      textarea.task-input { width: 100%; padding: 8px 10px; font-size: 14px; border: 1px solid var(--line); border-radius: 10px; font-family: inherit; resize: vertical; }
       .button-row { display: flex; flex-wrap: wrap; gap: 10px; }
       .card {
         border: 1px solid var(--line);
@@ -579,65 +591,100 @@
           return;
         }
 
-        const correctCount = entries.filter((item) => item.isCorrect).length;
+        const gradable = entries.filter((item) => item.answerMode !== 'reference');
+        const correctCount = gradable.filter((item) => item.isCorrect).length;
+        const rate = gradable.length ? Math.round((correctCount / gradable.length) * 100) : 0;
         $('practiceSummaryPanel').innerHTML = `
           <div><strong>本轮进度：</strong>${entries.length} / ${state.practiceQuestions.length}</div>
-          <div><strong>答对数量：</strong>${correctCount}</div>
-          <div><strong>正确率：</strong>${Math.round((correctCount / state.practiceQuestions.length) * 100)}%</div>
+          <div><strong>答对数量：</strong>${correctCount}${gradable.length < entries.length ? `（另有 ${entries.length - gradable.length} 道开放题不判分）` : ''}</div>
+          <div><strong>正确率：</strong>${rate}%（仅统计可判分题）</div>
         `;
       }
 
       function renderPracticeQuestions() {
         $('practicePanel').style.display = 'block';
-        const singleQs = state.practiceQuestions.filter((q) => !q.clozeGroupId);
-        const groups = {};
-        state.practiceQuestions.forEach((q) => {
+        const all = state.practiceQuestions;
+        const singleQs = all.filter((q) => !q.clozeGroupId);
+        const groupsMap = {};
+        const groupOrder = [];
+        all.forEach((q) => {
           if (q.clozeGroupId) {
-            (groups[q.clozeGroupId] = groups[q.clozeGroupId] || []).push(q);
+            if (!groupsMap[q.clozeGroupId]) { groupsMap[q.clozeGroupId] = []; groupOrder.push(q.clozeGroupId); }
+            groupsMap[q.clozeGroupId].push(q);
           }
         });
 
-        const singleHtml = singleQs.map((q, index) => {
-          const result = state.latestResults[q.practiceQuestionId];
-          return `
-            <div class="card" style="margin-top: 10px;">
-              <div><strong>${index + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong></div>
-              <div>
-                <span class="tag">难度：${q.difficulty}</span>
-                <span class="tag">类型：${q.variantType}</span>
-              </div>
-              <div class="stack" style="margin-top: 12px;">
-                ${q.options.map((option) => {
-                  let className = 'option-btn';
-                  if (result) {
-                    if (option.label === result.correctOption) className += ' correct';
-                    if (option.label === result.selectedOption && !result.isCorrect) className += ' wrong';
-                  }
-                  return `<button class="${className}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${option.label}. ${escapeHtml(option.text)}</button>`;
-                }).join('')}
-              </div>
-              ${result ? `
-                <div class="result-box">
-                  <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
-                  <div>你的答案：${result.selectedOption}</div>
-                  <div>正确答案：${result.correctOption}</div>
-                  <div>讲解：${escapeHtml(result.explanation)}</div>
-                </div>
-              ` : ''}
-            </div>
-          `;
+        const singleHtml = singleQs.map((q, index) => renderSingleMcq(q, index + 1)).join('');
+
+        const groupHtml = groupOrder.map((gid) => {
+          const qs = groupsMap[gid].slice().sort((a, b) => (a.blankIndex || 0) - (b.blankIndex || 0));
+          const type = qs[0].variantType;
+          if (type === 'reading') return renderReadingGroup(qs);
+          if (type === 'sentence') return renderSentenceGroup(qs);
+          if (type === 'gapfill') return renderGapfillGroup(qs);
+          if (type === 'task') return renderTaskGroup(qs);
+          if (type === 'writing') return renderWritingGroup(qs);
+          return renderClozeGroup(qs);
         }).join('');
 
-        const clozeHtml = Object.values(groups).map((qs) => renderClozeGroup(qs)).join('');
+        $('practicePanel').innerHTML = `<h3>本轮练习题</h3>${singleHtml}${groupHtml}`;
+        bindPracticeEvents();
+      }
 
-        $('practicePanel').innerHTML = `<h3>本轮练习题</h3>${singleHtml}${clozeHtml}`;
-
-        document.querySelectorAll('[data-question-id]').forEach((button) => {
+      function bindPracticeEvents() {
+        document.querySelectorAll('#practicePanel [data-question-id][data-option]').forEach((button) => {
           button.addEventListener('click', async (event) => {
             const target = event.currentTarget;
             await submitAnswer(target.dataset.questionId, target.dataset.option);
           });
         });
+        document.querySelectorAll('#practicePanel [data-text-submit]').forEach((button) => {
+          button.addEventListener('click', async (event) => {
+            const qid = event.currentTarget.dataset.textSubmit;
+            const input = document.querySelector('#practicePanel [data-input-for="' + qid + '"]');
+            await submitTextAnswer(qid, input ? input.value : '');
+          });
+        });
+      }
+
+      // 选择题选项按钮（含判分后着色）
+      function optBtns(q, extraCls) {
+        const result = state.latestResults[q.practiceQuestionId];
+        return q.options.map((option) => {
+          let cls = 'option-btn' + (extraCls ? ' ' + extraCls : '');
+          if (result) {
+            if (option.label === result.correctOption) cls += ' correct';
+            if (option.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
+          }
+          const label = extraCls === 'cloze-opt' ? option.label : `${option.label}. ${escapeHtml(option.text)}`;
+          return `<button class="${cls}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${label}</button>`;
+        }).join('');
+      }
+
+      function choiceResultBox(q, showYours) {
+        const result = state.latestResults[q.practiceQuestionId];
+        if (!result) return '';
+        return `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>${showYours ? `<div>你的答案：${result.selectedOption}</div>` : ''}<div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></div>`;
+      }
+
+      function renderSingleMcq(q, n) {
+        const result = state.latestResults[q.practiceQuestionId];
+        return `
+          <div class="card" style="margin-top: 10px;">
+            <div><strong>${n}. ${escapeHtml(q.prompt || q.questionText)}</strong></div>
+            <div>
+              <span class="tag">难度：${q.difficulty}</span>
+              <span class="tag">类型：${q.variantType}</span>
+            </div>
+            <div class="stack" style="margin-top: 12px;">${optBtns(q)}</div>
+            ${result ? `
+              <div class="result-box">
+                <div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div>
+                <div>你的答案：${result.selectedOption}</div>
+                <div>正确答案：${result.correctOption}</div>
+                <div>讲解：${escapeHtml(result.explanation || '')}</div>
+              </div>` : ''}
+          </div>`;
       }
 
       function renderClozeGroup(qs) {
@@ -654,21 +701,108 @@
             const q = byIndex[idx];
             if (!q) { html += `___${tok}___`; return; }
             const result = state.latestResults[q.practiceQuestionId];
-            const opts = q.options.map((option) => {
-              let cls = 'option-btn cloze-opt';
-              if (result) {
-                if (option.label === result.correctOption) cls += ' correct';
-                if (option.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
-              }
-              return `<button class="${cls}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${option.label}. ${escapeHtml(option.text)}</button>`;
-            }).join('');
+            const opts = optBtns(q, 'cloze-opt');
             const res = result
-              ? `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div><div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation)}</div></div>`
+              ? `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div><div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></div>`
               : '';
             html += `<span class="cloze-slot"><b class="cloze-mark">（${idx}）</b><span class="cloze-opts">${opts}</span>${res}</span>`;
           }
         });
         return `<div class="card" style="margin-top:10px;"><h4>完形填空练习（${qs.length} 空）</h4><div class="cloze-passage">${html}</div></div>`;
+      }
+
+      // 阅读理解：新短文 + 若干四选一小题
+      function renderReadingGroup(qs) {
+        const passage = qs[0].clozePassage || '';
+        const items = qs.map((q, i) => `
+          <div style="margin-top:14px;">
+            <div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong></div>
+            <div class="stack" style="margin-top:8px;">${optBtns(q)}</div>
+            ${choiceResultBox(q, true)}
+          </div>`).join('');
+        return `<div class="card" style="margin-top:10px;"><h4>阅读理解练习（${qs.length} 题）</h4><div class="reading-passage pre-wrap">${escapeHtml(passage)}</div>${items}</div>`;
+      }
+
+      // 还原句子/五选四：共享句子选项，逐空选字母
+      function renderSentenceGroup(qs) {
+        const passage = qs[0].clozePassage || '';
+        const shared = qs[0].options || [];
+        const byIndex = {};
+        qs.forEach((q) => { byIndex[q.blankIndex] = q; });
+        const legend = shared.map((o) => `<div class="sent-legend-item"><b>${o.label}.</b> ${escapeHtml(o.text)}</div>`).join('');
+        const tokens = passage.split(/___\s*(\d+)\s*___/);
+        let html = '';
+        tokens.forEach((tok, i) => {
+          if (i % 2 === 0) { html += escapeHtml(tok); return; }
+          const idx = Number(tok);
+          const q = byIndex[idx];
+          if (!q) { html += `___${tok}___`; return; }
+          const result = state.latestResults[q.practiceQuestionId];
+          const opts = optBtns(q, 'cloze-opt');
+          const res = result
+            ? `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '回答错误'}</strong></div><div>正确答案：${result.correctOption}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></div>`
+            : '';
+          html += `<span class="cloze-slot"><b class="cloze-mark">（${idx}）</b><span class="cloze-opts">${opts}</span>${res}</span>`;
+        });
+        return `<div class="card" style="margin-top:10px;"><h4>还原句子练习（${shared.length} 选 ${qs.length}）</h4><div class="sent-legend">${legend}</div><div class="cloze-passage">${html}</div></div>`;
+      }
+
+      // 语篇填空：篇章内联文本输入框
+      function renderGapfillGroup(qs) {
+        const passage = qs[0].clozePassage || '';
+        const byIndex = {};
+        qs.forEach((q) => { byIndex[q.blankIndex] = q; });
+        const tokens = passage.split(/___\s*(\d+)\s*___/);
+        let html = '';
+        tokens.forEach((tok, i) => {
+          if (i % 2 === 0) { html += escapeHtml(tok); return; }
+          const idx = Number(tok);
+          const q = byIndex[idx];
+          if (!q) { html += `___${tok}___`; return; }
+          const result = state.latestResults[q.practiceQuestionId];
+          const hint = q.hintWord ? `<span class="gap-hint">(${escapeHtml(q.hintWord)})</span>` : '';
+          if (result) {
+            const cls = result.isCorrect ? 'gap-filled correct' : 'gap-filled wrong';
+            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<span class="${cls}">${escapeHtml(result.answerText || '')}</span><span class="result-box"><div><strong>${result.isCorrect ? '正确' : '再想想'}</strong></div><div>参考答案：${escapeHtml(result.correctAnswer || '')}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></span></span>`;
+          } else {
+            html += `<span class="gap-slot"><b class="cloze-mark">（${idx}）</b>${hint}<input class="gap-input" data-input-for="${q.practiceQuestionId}" placeholder="填此空"/><button class="gap-submit" data-text-submit="${q.practiceQuestionId}">填</button></span>`;
+          }
+        });
+        return `<div class="card" style="margin-top:10px;"><h4>语篇填空练习（${qs.length} 空）</h4><div class="cloze-passage">${html}</div></div>`;
+      }
+
+      // 任务型阅读：短文 + 简答/开放题文本作答
+      function renderTaskGroup(qs) {
+        const passage = qs[0].clozePassage || '';
+        const items = qs.map((q, i) => {
+          const result = state.latestResults[q.practiceQuestionId];
+          const isOpen = q.answerMode === 'reference';
+          let body;
+          if (result) {
+            if (isOpen) {
+              body = `<div class="result-box"><div><strong>已提交（开放题不判分）</strong></div><div>你的作答：${escapeHtml(result.answerText || '')}</div><div>参考范例：${escapeHtml(result.referenceAnswer || result.correctAnswer || '')}</div>${result.explanation ? `<div>提示：${escapeHtml(result.explanation)}</div>` : ''}</div>`;
+            } else {
+              body = `<div class="result-box"><div><strong>${result.isCorrect ? '回答正确' : '与参考不同'}</strong></div><div>你的作答：${escapeHtml(result.answerText || '')}</div><div>参考答案：${escapeHtml(result.correctAnswer || '')}</div><div>讲解：${escapeHtml(result.explanation || '')}</div></div>`;
+            }
+          } else {
+            body = `<div class="stack" style="margin-top:8px;"><textarea class="task-input" data-input-for="${q.practiceQuestionId}" rows="${isOpen ? 3 : 2}" placeholder="${isOpen ? '写出你的观点（约30词）' : '用英文简答'}"></textarea><button class="text-submit-btn" data-text-submit="${q.practiceQuestionId}">提交本题</button></div>`;
+          }
+          return `<div style="margin-top:14px;"><div><strong>${i + 1}. ${escapeHtml(q.prompt || q.questionText)}</strong> ${isOpen ? '<span class="tag">开放题</span>' : '<span class="tag">简答</span>'}</div>${body}</div>`;
+        }).join('');
+        return `<div class="card" style="margin-top:10px;"><h4>任务型阅读练习（${qs.length} 题）</h4><div class="reading-passage pre-wrap">${escapeHtml(passage)}</div>${items}</div>`;
+      }
+
+      // 书面表达：命题 + 作文输入 + 参考范文对照
+      function renderWritingGroup(qs) {
+        const q = qs[0];
+        const result = state.latestResults[q.practiceQuestionId];
+        let body;
+        if (result) {
+          body = `<div class="result-box"><div><strong>已提交，对照参考范文自评</strong></div><div style="margin-top:6px;"><strong>你的作文：</strong><div class="pre-wrap">${escapeHtml(result.answerText || '')}</div></div><div style="margin-top:6px;"><strong>参考范文：</strong><div class="pre-wrap">${escapeHtml(result.referenceAnswer || '')}</div></div>${result.explanation ? `<div style="margin-top:6px;"><strong>写作提示：</strong>${escapeHtml(result.explanation)}</div>` : ''}</div>`;
+        } else {
+          body = `<div class="stack" style="margin-top:8px;"><textarea class="task-input" data-input-for="${q.practiceQuestionId}" rows="8" placeholder="在此写作文（约100词）"></textarea><button class="text-submit-btn" data-text-submit="${q.practiceQuestionId}">提交并查看范文</button></div>`;
+        }
+        return `<div class="card" style="margin-top:10px;"><h4>书面表达练习</h4><div class="writing-prompt pre-wrap">${escapeHtml(q.prompt || q.questionText)}</div>${body}</div>`;
       }
 
       function renderStrategy(data) {
@@ -807,6 +941,34 @@
             correctOption: data.correctOption,
             isCorrect: data.isCorrect,
             explanation: data.explanation,
+            answerMode: 'choice',
+          };
+          renderState();
+          renderPracticeSummary();
+          renderPracticeQuestions();
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      async function submitTextAnswer(practiceQuestionId, text) {
+        if (!text || !text.trim()) { alert('请先填写答案'); return; }
+        try {
+          const data = await api('/api/v1/practice-attempts', 'POST', {
+            studentId: state.studentId,
+            practiceQuestionId,
+            answerText: text,
+            confidenceLevel: 'medium',
+          });
+          state.answeredQuestionIds.add(practiceQuestionId);
+          state.latestResults[practiceQuestionId] = {
+            answerText: text,
+            isCorrect: data.isCorrect,
+            result: data.result,
+            correctAnswer: data.correctAnswer,
+            referenceAnswer: data.referenceAnswer,
+            explanation: data.explanation,
+            answerMode: data.answerMode,
           };
           renderState();
           renderPracticeSummary();
