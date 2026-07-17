@@ -236,6 +236,17 @@
         .bar-row { grid-template-columns: 84px 1fr; }
         .bar-meta { grid-column: 2; text-align: left; }
       }
+      .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+      .ex-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+      .ex-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fff; }
+      .ex-card-h { font-weight: 600; margin-bottom: 6px; }
+      .ex-stuck { border-color: #e3d9b8; background: #fdfaf0; }
+      .ex-trap { border-color: #f0c9c9; background: #fff7f7; }
+      .ex-mnemo { border-color: #cfe3d8; background: #f4fbf6; }
+      .ex-full { margin-top: 12px; }
+      .full-block { margin-bottom: 10px; }
+      .full-h { font-weight: 600; color: var(--brand); margin-bottom: 4px; }
+      @media (max-width: 720px) { .ex-grid { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
@@ -597,21 +608,54 @@
         `;
       }
 
+      function renderFinalAnswer(text) {
+        if (!text) return '';
+        const raw = escapeHtml(text);
+        const blocks = [];
+        let cur = null;
+        raw.split(/\n+/).forEach((line) => {
+          const t = line.trim();
+          if (!t) return;
+          const m = t.match(/^[一二三四五六七八九十]、\s*|\d+[.、]\s*/);
+          if (m) {
+            if (cur) blocks.push(cur);
+            cur = { title: t, body: [] };
+          } else {
+            if (!cur) cur = { title: '', body: [] };
+            cur.body.push(t);
+          }
+        });
+        if (cur) blocks.push(cur);
+        if (blocks.length <= 1) {
+          return `<div class="pre-wrap">${raw}</div>`;
+        }
+        return blocks
+          .map((b) => `<div class="full-block"><div class="full-h">${b.title}</div><div class="pre-wrap">${b.body.join('<br>')}</div></div>`)
+          .join('');
+      }
+
       function renderAnalysis(data) {
         $('analysisPanel').style.display = 'block';
+        const ec = data.explanation || {};
+        const kp = (data.knowledgePoints || []).map((item) => `<span class="tag">${item}</span>`).join('');
+        const stuck = (data.likelyStuckPoints || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+        const guided = (ec.guidedQuestions || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+        const hints = (ec.hints || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+        const steps = (ec.fullSolutionSteps || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+        const keyTrap = (ec.keyTrap || '').trim();
+        const mnemonic = (ec.mnemonic || '').trim();
         $('analysisPanel').innerHTML = `
           <h3>讲解结果</h3>
-          ${(data.knowledgePoints || []).map((item) => `<span class="tag">${item}</span>`).join('')}
-          <span class="tag">难度：${data.difficulty}</span>
-          <span class="tag">题型：${data.questionType}</span>
-          <p><strong>可能卡点：</strong>${(data.likelyStuckPoints || []).join('、')}</p>
-          <p><strong>先想一想：</strong></p>
-          <ul class="list">${(data.explanation.guidedQuestions || []).map((item) => `<li>${item}</li>`).join('')}</ul>
-          <p><strong>提示：</strong></p>
-          <ul class="list">${(data.explanation.hints || []).map((item) => `<li>${item}</li>`).join('')}</ul>
-          <p><strong>完整思路：</strong></p>
-          <ul class="list">${(data.explanation.fullSolutionSteps || []).map((item) => `<li>${item}</li>`).join('')}</ul>
-          <div class="answer-block"><strong>完整讲解：</strong><div class="pre-wrap">${escapeHtml(data.explanation.finalAnswer || '')}</div></div>
+          <div class="tag-row">${kp}<span class="tag">难度：${escapeHtml(data.difficulty || '')}</span><span class="tag">题型：${escapeHtml(data.questionType || '')}</span></div>
+          ${stuck ? `<div class="ex-card ex-stuck"><div class="ex-card-h">🚧 可能卡点</div><ul class="list">${stuck}</ul></div>` : ''}
+          <div class="ex-grid">
+            <div class="ex-card"><div class="ex-card-h">🤔 先想一想</div><ul class="list">${guided}</ul></div>
+            <div class="ex-card"><div class="ex-card-h">💡 提示</div><ul class="list">${hints}</ul></div>
+          </div>
+          <div class="ex-card"><div class="ex-card-h">📝 完整思路</div><ul class="list">${steps}</ul></div>
+          ${keyTrap ? `<div class="ex-card ex-trap"><div class="ex-card-h">⚠️ 易错点</div><div class="pre-wrap">${escapeHtml(keyTrap)}</div></div>` : ''}
+          ${mnemonic ? `<div class="ex-card ex-mnemo"><div class="ex-card-h">🧠 记忆口诀</div><div class="pre-wrap">${escapeHtml(mnemonic)}</div></div>` : ''}
+          <div class="ex-card ex-full"><div class="ex-card-h">📖 完整讲解</div>${renderFinalAnswer(ec.finalAnswer || '')}</div>
           <div class="button-row" style="margin-top: 12px;">
             <button id="generatePracticeBtn">生成练习题</button>
           </div>

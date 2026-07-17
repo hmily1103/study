@@ -130,6 +130,8 @@ export function analyzeQuestion(questionText: string, studentComment?: string): 
         hints: ['先找时间提示词，再判断动作发生的时间。'],
         fullSolutionSteps: ['圈出时间提示词', '判断动作发生在过去/现在/将来', '选择对应时态', '检查动词形式是否正确'],
         finalAnswer: '如果句子出现 yesterday、last night、two days ago 这类词，通常优先考虑一般过去时。',
+        keyTrap: '忽略了句子里的时间状语，凭语感误选了现在时或现在完成时。',
+        mnemonic: '先圈时间词：yesterday / ago / last 一出现，动词立刻退到过去式。',
       },
     };
   }
@@ -145,6 +147,8 @@ export function analyzeQuestion(questionText: string, studentComment?: string): 
         hints: ['先看上下文，再排除语义不合的词。'],
         fullSolutionSteps: ['先看空格所在句的意思', '判断这里需要哪一类词', '对比选项细微差别', '代回句子检查是否通顺'],
         finalAnswer: '词汇题不只靠背中文，更要看具体语境。',
+        keyTrap: '只盯中文释义，没看空格在句子里到底充当什么成分、和谁搭配。',
+        mnemonic: '先定词性再看搭配：名词看主宾、动词看主谓宾、形容词看修饰谁。',
       },
     };
   }
@@ -160,6 +164,8 @@ export function analyzeQuestion(questionText: string, studentComment?: string): 
         hints: ['细节题先定位，主旨题看全文中心。'],
         fullSolutionSteps: ['先读题干', '划关键词', '回原文定位', '排除无关或偷换概念的选项'],
         finalAnswer: '阅读题先找定位，再判断信息是否与原文一致。',
+        keyTrap: '凭自己印象选，没有回原文定位，被"看起来对"的干扰项骗到。',
+        mnemonic: '题干划关键词→原文找原句→选项逐词比对，偷换概念的立刻排除。',
       },
     };
   }
@@ -174,6 +180,8 @@ export function analyzeQuestion(questionText: string, studentComment?: string): 
       hints: ['先看句子成分，再决定词性和形式。'],
       fullSolutionSteps: ['先判断空格成分', '再确定词性', '最后检查时态、单复数或固定搭配'],
       finalAnswer: '英语题先看句子结构，再看选项，通常会更稳。',
+      keyTrap: '一上来就翻译，没先判断空格缺什么成分，导致词性选错。',
+      mnemonic: '先骨架后血肉：主谓宾先理清，再决定空格填名词、动词还是形容词。',
     },
   };
 }

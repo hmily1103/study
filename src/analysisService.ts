@@ -15,6 +15,8 @@ export interface AnalysisResult {
     hints: string[];
     fullSolutionSteps: string[];
     finalAnswer: string;
+    keyTrap: string;
+    mnemonic: string;
   };
 }
 
@@ -98,6 +100,8 @@ function normalizeAnalysisResult(payload: LlmAnalysisPayload): AnalysisResult {
       hints: toStrArray(ec.hints, ['先抓题干关键词，再判断考点。']),
       fullSolutionSteps: toStrArray(ec.fullSolutionSteps, ['先读题', '找关键词', '判断考点', '验证选项']),
       finalAnswer,
+      keyTrap: typeof ec.keyTrap === 'string' && ec.keyTrap.trim() ? ec.keyTrap.trim() : '注意题目里最容易让人看走眼的地方，先想清楚再下笔。',
+      mnemonic: typeof ec.mnemonic === 'string' && ec.mnemonic.trim() ? ec.mnemonic.trim() : '先读题、找关键、再判断，慢一步反而更快。',
     },
   };
 }
@@ -128,6 +132,7 @@ function buildRequestBody(model: string, prompt: string, depthInstruction?: stri
             text:
               '你是一个中文初中英语教辅分析助手。你必须只返回合法 JSON。难度只能是 basic、medium、advanced。knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是字符串数组。\n' +
               'explanationContent.finalAnswer 必须是完整讲解长文，按五层用换行与标题写（完形填空逐空拆解，阅读/语法题逐题拆解）：一、文章整体概括；二、逐空/逐题精细拆解（答案X；词义区分；句意；选择理由）；三、重难点单独深挖（解题口诀或技巧）；四、通用做题方法总结；五、一句话考点总结。\n' +
+              'explanationContent.keyTrap 必须是一句话点出学生最易踩的坑或常见错误；explanationContent.mnemonic 必须是一句好记的解题口诀或技巧。\n' +
               (depthInstruction ? `${depthInstruction}\n` : ''),
           },
         ],
@@ -163,8 +168,10 @@ function buildRequestBody(model: string, prompt: string, depthInstruction?: stri
                 hints: { type: 'array', items: { type: 'string' } },
                 fullSolutionSteps: { type: 'array', items: { type: 'string' } },
                 finalAnswer: { type: 'string' },
+                keyTrap: { type: 'string' },
+                mnemonic: { type: 'string' },
               },
-              required: ['guidedQuestions', 'hints', 'fullSolutionSteps', 'finalAnswer'],
+              required: ['guidedQuestions', 'hints', 'fullSolutionSteps', 'finalAnswer', 'keyTrap', 'mnemonic'],
             },
           },
           required: ['questionType', 'knowledgePoints', 'difficulty', 'likelyStuckPoints', 'explanationContent'],
@@ -211,10 +218,13 @@ async function requestDeepSeekChat(apiKey: string, model: string, questionText: 
     '    "guidedQuestions": ["引导学生思考的具体问题1","问题2","问题3"],\n' +
     '    "hints": ["提示1","提示2"],\n' +
     '    "fullSolutionSteps": ["解题步骤1","步骤2","步骤3"],\n' +
-    '    "finalAnswer": "完整讲解长文，按五层用换行与标题写（完形填空逐空拆解，阅读/语法题逐题拆解）：一、文章整体概括（主题/大意/题型/难度；语法题写考点背景）；二、逐空/逐题精细拆解（答案X；词义区分：A…B…C…；句意：…；选择理由：…）；三、重难点单独深挖（本题核心卡点的解题口诀或技巧）；四、通用做题方法总结（该类题型四步解题法）；五、一句话考点总结"\n' +
+    '    "finalAnswer": "完整讲解长文，按五层用换行与标题写（完形填空逐空拆解，阅读/语法题逐题拆解）：一、文章整体概括（主题/大意/题型/难度；语法题写考点背景）；二、逐空/逐题精细拆解（答案X；词义区分：A…B…C…；句意：…；选择理由：…）；三、重难点单独深挖（本题核心卡点的解题口诀或技巧）；四、通用做题方法总结（该类题型四步解题法）；五、一句话考点总结",\n' +
+    '    "keyTrap": "一句话点出学生最容易踩的坑，如 把一般过去时误当成现在完成时、被意思相近的干扰项带偏、没注意题干的否定词",\n' +
+    '    "mnemonic": "一句顺口好记的解题口诀或判断技巧，如 看到 ago/yesterday 动词立刻退到过去式"\n' +
     '  }\n' +
     '}\n' +
     '请结合题目和学生补充给出有针对性的内容；finalAnswer 要直接讲清楚这道题的答案和理由，不要说空话。\n' +
+    'keyTrap 要戳中这道题最典型的易错点（如时态混淆、词义相近、偷换概念、忽略否定词）；mnemonic 给一句顺口好记的解题口诀或判断技巧，不要写成空泛口号。\n' +
     '注意：knowledgePoints、likelyStuckPoints、guidedQuestions、hints、fullSolutionSteps 都必须是 JSON 数组（用方括号），不要写成字符串。\n' +
     (depthInstruction ? `\n【讲解深度要求】${depthInstruction}` : '');
 
