@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,7 +12,7 @@ import { defaultStudentMemory } from './studentMemory.js';
 import { deleteStudent, loadStudents, upsertStudent } from './localStudentStore.js';
 import type { PersistedStudent } from './localStudentStore.js';
 import { deleteBankEntry, loadBank, upsertBankEntry, type BankOption, type QuestionBankEntry } from './questionBankStore.js';
-import { evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
+import { buildAgentPlan, evaluateStrategyUpdate } from './strategy-engine/strategyEngine.js';
 import { DifficultyLevel, StudentStrategyProfile } from './strategy-engine/types.js';
 
 const app = express();
@@ -23,7 +23,16 @@ const publicDir = path.join(__dirname, '..', 'public');
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static(publicDir));
+app.use(
+  express.static(publicDir, {
+    setHeaders(res, servedPath) {
+      if (servedPath.endsWith('.html')) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+      }
+    },
+  }),
+);
 
 function ok(data: unknown) {
   return { code: 0, message: 'ok', data };
@@ -31,6 +40,21 @@ function ok(data: unknown) {
 
 function notFound(message: string) {
   return { code: 404, message, data: null };
+}
+
+function createAgentPlan(studentId: string, summary?: { totalAttempts?: number; accuracy?: number }) {
+  const student = store.getStudent(studentId);
+  const profile = store.getStrategyProfile(studentId);
+  const weakPoints = store.getWeakPoints(studentId);
+
+  return buildAgentPlan({
+    profile,
+    weakPoints,
+    accuracy: summary?.accuracy ?? 0,
+    totalAttempts: summary?.totalAttempts ?? 0,
+    dailyStudyMinutes: student?.dailyStudyMinutes,
+    questionBankCount: loadBank().length,
+  });
 }
 
 app.get('/health', (_req, res) => {
@@ -83,6 +107,8 @@ app.delete('/api/v1/runtime-config', (_req, res) => {
 });
 
 app.get('/', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
@@ -189,6 +215,7 @@ app.get('/api/v1/students/:studentId', (req, res) => {
       student,
       strategyProfile: store.getStrategyProfile(student.id),
       weakPoints: store.getWeakPoints(student.id),
+      agentPlan: createAgentPlan(student.id),
     }),
   );
 });
@@ -204,11 +231,12 @@ app.get('/api/v1/students/:studentId/strategy-profile', (req, res) => {
     ok({
       strategyProfile: store.getStrategyProfile(student.id),
       logs: store.getStrategyLogs(student.id),
+      agentPlan: createAgentPlan(student.id),
     }),
   );
 });
 
-// 进度可视化看板：聚合某学生的练习积累与弱项
+// 杩涘害鍙鍖栫湅鏉匡細鑱氬悎鏌愬鐢熺殑缁冧範绉疮涓庡急椤?
 app.get('/api/v1/students/:studentId/progress', (req, res) => {
   const student = store.getStudent(req.params.studentId);
   if (!student) {
@@ -280,6 +308,7 @@ app.get('/api/v1/students/:studentId/progress', (req, res) => {
       byType: typeStats,
       weakPoints: store.getWeakPoints(student.id),
       recent: recent.slice(0, 15),
+      agentPlan: createAgentPlan(student.id, summary),
     }),
   );
 });
@@ -343,7 +372,7 @@ app.post('/api/v1/question-analyses', async (req, res) => {
   );
 });
 
-/* ---------- 题库采集 ---------- */
+/* ---------- 棰樺簱閲囬泦 ---------- */
 app.post('/api/v1/question-bank/extract', async (req, res) => {
   try {
     const { rawText } = req.body ?? {};
@@ -393,7 +422,7 @@ app.post('/api/v1/question-bank', (req, res) => {
             options: Array.isArray(it.options)
               ? it.options.map((o: unknown) => {
                   if (typeof o === 'string') {
-                    const m = o.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+                    const m = o.match(/^\s*([A-Da-d])[.\銆乗)]\s*([\s\S]*)$/);
                     return m ? { label: m[1].toUpperCase(), text: m[2].trim() } : { label: '', text: String(o).trim() };
                   }
                   const ro = o as Record<string, unknown>;
@@ -430,7 +459,7 @@ app.put('/api/v1/question-bank/:id', (req, res) => {
       Array.isArray(opts)
         ? opts.map((o: unknown) => {
             if (typeof o === 'string') {
-              const m = o.match(/^\s*([A-Da-d])[.\、\)]\s*([\s\S]*)$/);
+              const m = o.match(/^\s*([A-Da-d])[.\銆乗)]\s*([\s\S]*)$/);
               return m ? { label: m[1].toUpperCase(), text: m[2].trim() } : { label: '', text: String(o).trim() };
             }
             const ro = o as Record<string, unknown>;
@@ -469,7 +498,7 @@ app.put('/api/v1/question-bank/:id', (req, res) => {
   }
 });
 
-/* ---------- 从库选题练习 ---------- */
+/* ---------- 浠庡簱閫夐缁冧範 ---------- */
 app.post('/api/v1/bank-practice/attempt', (req, res) => {
   const { studentId, entryId, itemId, selectedOption, confidenceLevel } = req.body ?? {};
   if (!store.getStudent(studentId)) {
@@ -502,6 +531,7 @@ app.post('/api/v1/bank-practice/attempt', (req, res) => {
       correctOption: item.correctOption,
       explanation: item.explanation,
       weakPoints: store.getWeakPoints(studentId),
+      agentPlan: createAgentPlan(studentId),
     }),
   );
 });
@@ -564,11 +594,12 @@ app.post('/api/v1/bank-practice/evaluate', (req, res) => {
       updatedStrategy: nextProfile,
       reasons: decision.reasons,
       weakPoints: store.getWeakPoints(studentId),
+      agentPlan: createAgentPlan(studentId),
     }),
   );
 });
 
-/* ---------- 智能选题（按弱项抽题） ---------- */
+/* ---------- 鏅鸿兘閫夐锛堟寜寮遍」鎶介锛?---------- */
 app.post('/api/v1/bank-practice/smart-select', (req, res) => {
   const { studentId, count } = req.body ?? {};
   if (!store.getStudent(studentId)) {
@@ -578,7 +609,7 @@ app.post('/api/v1/bank-practice/smart-select', (req, res) => {
   const entries = loadBank();
   const weakPoints = store.getWeakPoints(studentId);
 
-  // 知识点弱度评分：正确率越低、练得越多，权重越高
+  // 鐭ヨ瘑鐐瑰急搴﹁瘎鍒嗭細姝ｇ‘鐜囪秺浣庛€佺粌寰楄秺澶氾紝鏉冮噸瓒婇珮
   const weakScore = new Map<string, number>();
   for (const w of weakPoints) {
     const pc = w.practiceCount || 0;
@@ -591,7 +622,7 @@ app.post('/api/v1/bank-practice/smart-select', (req, res) => {
     weakScore.set(w.knowledgePoint, s);
   }
 
-  // 展开全库所有题目
+  // 灞曞紑鍏ㄥ簱鎵€鏈夐鐩?
   const pool: Array<{ entryId: string; entryTitle: string; difficulty: string; knowledgePoints: string[]; item: any }> = [];
   for (const e of entries) {
     const kps = e.knowledgePoints.length ? e.knowledgePoints : ['未分类'];
@@ -605,7 +636,7 @@ app.post('/api/v1/bank-practice/smart-select', (req, res) => {
     return;
   }
 
-  // 每题打分：命中弱项知识点则累加弱度分；无弱项命中给低基础分
+  // 姣忛鎵撳垎锛氬懡涓急椤圭煡璇嗙偣鍒欑疮鍔犲急搴﹀垎锛涙棤寮遍」鍛戒腑缁欎綆鍩虹鍒?
   const scored = pool.map((p) => {
     let score = 0;
     for (const kp of p.knowledgePoints) {
@@ -670,7 +701,40 @@ app.post('/api/v1/bank-practice/smart-evaluate', (req, res) => {
     triggerReason: decision.reasons.join('；') || '根据智能选题练习表现保持原策略',
     createdAt: new Date().toISOString(),
   });
-  res.json(ok({ previousStrategy: previous, updatedStrategy: nextProfile, reasons: decision.reasons, weakPoints: store.getWeakPoints(studentId) }));
+  res.json(
+    ok({
+      previousStrategy: previous,
+      updatedStrategy: nextProfile,
+      reasons: decision.reasons,
+      weakPoints: store.getWeakPoints(studentId),
+      agentPlan: createAgentPlan(studentId),
+    }),
+  );
+});
+
+app.get('/api/v1/students/:studentId/agent-plan', (req, res) => {
+  const student = store.getStudent(req.params.studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+
+  const questions = store.getQuestionsForStudent(student.id);
+  let totalAttempts = 0;
+  let correct = 0;
+
+  for (const q of questions) {
+    const attempts = store.getAttemptsForQuestion(q.id);
+    totalAttempts += attempts.length;
+    correct += attempts.filter((attempt) => attempt.result === 'correct').length;
+  }
+
+  const summary = {
+    totalAttempts,
+    accuracy: totalAttempts ? Number((correct / totalAttempts).toFixed(2)) : 0,
+  };
+
+  res.json(ok({ studentId: student.id, agentPlan: createAgentPlan(student.id, summary) }));
 });
 
 app.post('/api/v1/explanation-events', (req, res) => {
@@ -767,8 +831,8 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
           seenPromptCount: seenPrompts.length,
           generatedBy: 'llm',
         },
-        // 注意：correctOption / correctAnswer 作答前一律不下发（防偷看）；
-        // 书面表达/开放题的 referenceAnswer 也不预发，作答提交后再返回。
+        // 娉ㄦ剰锛歝orrectOption / correctAnswer 浣滅瓟鍓嶄竴寰嬩笉涓嬪彂锛堥槻鍋风湅锛夛紱
+        // 涔﹂潰琛ㄨ揪/寮€鏀鹃鐨?referenceAnswer 涔熶笉棰勫彂锛屼綔绛旀彁浜ゅ悗鍐嶈繑鍥炪€?
         questions: created.map((question) => ({
           practiceQuestionId: question.id,
           prompt: question.prompt,
@@ -789,12 +853,12 @@ app.post('/api/v1/practice-questions/generate', async (req, res) => {
   }
 });
 
-// 文本作答宽松归一：去首尾空白、转小写、去两端标点、压缩内部空白。
+// 鏂囨湰浣滅瓟瀹芥澗褰掍竴锛氬幓棣栧熬绌虹櫧銆佽浆灏忓啓銆佸幓涓ょ鏍囩偣銆佸帇缂╁唴閮ㄧ┖鐧姐€?
 function normalizeTextAnswer(s: string): string {
   return String(s ?? '')
     .trim()
     .toLowerCase()
-    .replace(/^[\s"'.,!?;:()\[\]，。！？、；：""''（）]+|[\s"'.,!?;:()\[\]，。！？、；：""''（）]+$/g, '')
+    .replace(/^[\s"'.,!?;:()\[\]锛屻€傦紒锛熴€侊紱锛?"''锛堬級]+|[\s"'.,!?;:()\[\]锛屻€傦紒锛熴€侊紱锛?"''锛堬級]+$/g, '')
     .replace(/\s+/g, ' ');
 }
 
@@ -814,12 +878,12 @@ app.post('/api/v1/practice-attempts', (req, res) => {
   let storedAnswerText: string;
 
   if (mode === 'reference') {
-    // 开放题/书面表达：不判对错，记为 partial，返回参考答案供对照。
+    // 寮€鏀鹃/涔﹂潰琛ㄨ揪锛氫笉鍒ゅ閿欙紝璁颁负 partial锛岃繑鍥炲弬鑰冪瓟妗堜緵瀵圭収銆?
     result = 'partial';
     isCorrect = false;
     storedAnswerText = String(answerText ?? '');
   } else if (mode === 'text') {
-    // 填空/简答：与正确答案做宽松匹配。
+    // 濉┖/绠€绛旓細涓庢纭瓟妗堝仛瀹芥澗鍖归厤銆?
     const got = normalizeTextAnswer(String(answerText ?? ''));
     const candidates = [practiceQuestion.correctAnswer, ...(practiceQuestion.acceptableAnswers ?? [])]
       .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -828,7 +892,7 @@ app.post('/api/v1/practice-attempts', (req, res) => {
     result = isCorrect ? 'correct' : 'incorrect';
     storedAnswerText = String(answerText ?? '');
   } else {
-    // 选择题
+    // 閫夋嫨棰?
     selected = String(selectedOption ?? '').toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
     isCorrect = selected === practiceQuestion.correctOption;
     result = isCorrect ? 'correct' : 'incorrect';
@@ -844,12 +908,12 @@ app.post('/api/v1/practice-attempts', (req, res) => {
     confidenceLevel,
   });
 
-  // 参考题不计入弱项统计（无法客观判分，避免污染画像）。
+  // 鍙傝€冮涓嶈鍏ュ急椤圭粺璁★紙鏃犳硶瀹㈣鍒ゅ垎锛岄伩鍏嶆薄鏌撶敾鍍忥級銆?
   const primaryKnowledgePoint = store.getAnalysis(practiceQuestion.analysisId)?.knowledgePoints[0];
   if (primaryKnowledgePoint && mode !== 'reference') {
     store.updateWeakPoint(studentId, primaryKnowledgePoint, isCorrect);
   }
-  // 答错的题自动进入错题本（参考题不收录）。
+  // 绛旈敊鐨勯鑷姩杩涘叆閿欓鏈紙鍙傝€冮涓嶆敹褰曪級銆?
   if (!isCorrect && mode !== 'reference' && primaryKnowledgePoint) {
     store.addWrongBookEntry(studentId, practiceQuestion, primaryKnowledgePoint);
   }
@@ -963,6 +1027,7 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
         updatedStrategy: previous,
         reasons: ['没有新的作答记录，本次不重复累计分数'],
         weakPoints: store.getWeakPoints(studentId),
+        agentPlan: createAgentPlan(studentId),
       }),
     );
     return;
@@ -1004,6 +1069,7 @@ app.post('/api/v1/strategy/evaluate', (req, res) => {
       updatedStrategy: nextProfile,
       reasons: decision.reasons,
       weakPoints: store.getWeakPoints(studentId),
+      agentPlan: createAgentPlan(studentId),
     }),
   );
 });
@@ -1026,3 +1092,5 @@ for (const persisted of loadStudents()) {
 app.listen(port, () => {
   console.log(`junior3-agent demo server running at http://localhost:${port}`);
 });
+
+

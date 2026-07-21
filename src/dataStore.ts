@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,11 +96,11 @@ export interface PracticeQuestion {
   variantType: PracticeVariantType;
   answerReference: string;
   explanation: string;
-  // 通用篇章分组机制（完形/阅读/五选四/语篇填空/任务型共用）
+  // 閫氱敤绡囩珷鍒嗙粍鏈哄埗锛堝畬褰?闃呰/浜旈€夊洓/璇瘒濉┖/浠诲姟鍨嬪叡鐢級
   clozeGroupId?: string;
   clozePassage?: string;
   blankIndex?: number;
-  // 作答方式与文本题字段
+  // 浣滅瓟鏂瑰紡涓庢枃鏈瀛楁
   answerMode?: PracticeAnswerMode;
   correctAnswer?: string;
   acceptableAnswers?: string[];
@@ -189,7 +189,7 @@ export class InMemoryDataStore {
     const timestamp = now();
     const student: Student = {
       id: randomUUID(),
-      grade: input.grade ?? '初三',
+      grade: input.grade ?? '鍒濅笁',
       createdAt: timestamp,
       updatedAt: timestamp,
       ...input,
@@ -216,25 +216,25 @@ export class InMemoryDataStore {
   }
 
   removeStudent(studentId: string): void {
-    // 主记录与画像
+    // 涓昏褰曚笌鐢诲儚
     this.students.delete(studentId);
     this.strategyProfiles.delete(studentId);
     this.weakPoints.delete(studentId);
     this.strategyLogs.delete(studentId);
 
-    // 会话及其讲解事件（explanationEvents 按 sessionId 索引）
+    // 浼氳瘽鍙婂叾璁茶В浜嬩欢锛坋xplanationEvents 鎸?sessionId 绱㈠紩锛?
     const sessionIds = [...this.sessions.values()]
       .filter((s) => s.studentId === studentId)
       .map((s) => s.id);
     sessionIds.forEach((id) => this.explanationEvents.delete(id));
     sessionIds.forEach((id) => this.sessions.delete(id));
 
-    // 分析（按 studentId）
+    // 鍒嗘瀽锛堟寜 studentId锛?
     [...this.analyses.values()]
       .filter((a) => a.studentId === studentId)
       .forEach((a) => this.analyses.delete(a.id));
 
-    // 练习题及其作答记录、已处理标记（practiceAttempts 按 practiceQuestionId 索引）
+    // 缁冧範棰樺強鍏朵綔绛旇褰曘€佸凡澶勭悊鏍囪锛坧racticeAttempts 鎸?practiceQuestionId 绱㈠紩锛?
     const questionIds = [...this.practiceQuestions.values()]
       .filter((q) => q.studentId === studentId)
       .map((q) => q.id);
@@ -246,13 +246,13 @@ export class InMemoryDataStore {
     }
     questionIds.forEach((id) => this.practiceQuestions.delete(id));
 
-    // 错题本（按 studentId）
+    // 閿欓鏈紙鎸?studentId锛?
     [...this.wrongBookEntries.values()]
       .filter((e) => e.studentId === studentId)
       .forEach((e) => this.wrongBookEntries.delete(e.id));
   }
 
-  /** 统计某学生的运行期数据量，供多学生管理 UI 展示练习量 */
+  /** 缁熻鏌愬鐢熺殑杩愯鏈熸暟鎹噺锛屼緵澶氬鐢熺鐞?UI 灞曠ず缁冧範閲?*/
   getStudentDataCounts(studentId: string): {
     sessions: number;
     analyses: number;
@@ -366,12 +366,12 @@ export class InMemoryDataStore {
       .map((question) => question.prompt ?? question.questionText);
   }
 
-  /** 某学生的全部练习题（用于进度聚合） */
+  /** 鏌愬鐢熺殑鍏ㄩ儴缁冧範棰橈紙鐢ㄤ簬杩涘害鑱氬悎锛?*/
   getQuestionsForStudent(studentId: string): PracticeQuestion[] {
     return [...this.practiceQuestions.values()].filter((q) => q.studentId === studentId);
   }
 
-  /** 某道题的全部作答记录（用于进度聚合） */
+  /** 鏌愰亾棰樼殑鍏ㄩ儴浣滅瓟璁板綍锛堢敤浜庤繘搴﹁仛鍚堬級 */
   getAttemptsForQuestion(practiceQuestionId: string): PracticeAttempt[] {
     return this.practiceAttempts.get(practiceQuestionId) ?? [];
   }
@@ -455,7 +455,7 @@ export class InMemoryDataStore {
     return (this.weakPoints.get(studentId) ?? []).sort((a, b) => b.wrongCount - a.wrongCount);
   }
 
-  /** 错题本：自动收录答错的题（同题去重；若已掌握又错则重新进入待巩固） */
+  /** 閿欓鏈細鑷姩鏀跺綍绛旈敊鐨勯锛堝悓棰樺幓閲嶏紱鑻ュ凡鎺屾彙鍙堥敊鍒欓噸鏂拌繘鍏ュ緟宸╁浐锛?*/
   addWrongBookEntry(studentId: string, question: PracticeQuestion, knowledgePoint: string): WrongBookEntry {
     const existing = [...this.wrongBookEntries.values()].find(
       (e) => e.studentId === studentId && e.practiceQuestionId === question.id,
@@ -530,7 +530,7 @@ export class InMemoryDataStore {
     return this.wrongBookEntries.delete(entryId);
   }
 
-  private persist(): void {
+  persist(): void {
     ensureStoreDir();
     const snapshot = {
       sessions: [...this.sessions.values()],
@@ -584,3 +584,4 @@ export const store: InMemoryDataStore = new Proxy(new InMemoryDataStore(), {
     return value;
   },
 }) as unknown as InMemoryDataStore;
+

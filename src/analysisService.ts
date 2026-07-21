@@ -1,4 +1,4 @@
-import { analyzeQuestion as analyzeQuestionMock, generatePracticeSet, type PracticeSeed } from './analysisMock.js';
+﻿import { analyzeQuestion as analyzeQuestionMock, generatePracticeSet, type PracticeSeed } from './analysisMock.js';
 import { getMaskedApiKey, loadLlmRuntimeConfig } from './llmConfigStore.js';
 import { defaultStudentMemory } from './studentMemory.js';
 import { DifficultyLevel } from './strategy-engine/types.js';
@@ -261,9 +261,11 @@ async function requestDeepSeekChat(apiKey: string, model: string, questionText: 
   let payload = await callOnce();
   // DeepSeek 的 json_object 偶发漏填 explanationContent，重试一次兜底
   const ec = payload.explanationContent && typeof payload.explanationContent === 'object' ? payload.explanationContent : {};
+  const guidedQuestions = Array.isArray((ec as Record<string, unknown>).guidedQuestions)
+    ? ((ec as Record<string, unknown>).guidedQuestions as unknown[])
+    : [];
   const ecFilled =
-    Array.isArray((ec as Record<string, unknown>).guidedQuestions) &&
-    (ec as Record<string, unknown>).guidedQuestions.length > 0 &&
+    guidedQuestions.length > 0 &&
     typeof (ec as Record<string, unknown>).finalAnswer === 'string' &&
     String((ec as Record<string, unknown>).finalAnswer).trim().length > 0;
   if (!ecFilled) {

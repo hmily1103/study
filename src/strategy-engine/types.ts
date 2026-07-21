@@ -55,3 +55,17 @@ export interface StrategyDecision {
   difficultyReadinessScore: number;
   reasons: string[];
 }
+
+export interface AgentPlanAction {
+  title: string;
+  detail: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface AgentPlan {
+  focusMode: 'foundation_repair' | 'weak_point_drill' | 'stabilize_accuracy' | 'difficulty_upgrade';
+  summary: string;
+  focusKnowledgePoints: string[];
+  nextActions: AgentPlanAction[];
+  why: string[];
+}
