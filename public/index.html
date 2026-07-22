@@ -1113,7 +1113,7 @@
             if (option.label === result.correctOption) cls += ' correct';
             if (option.label === result.selectedOption && !result.isCorrect) cls += ' wrong';
           }
-          const label = extraCls === 'cloze-opt' ? option.label : `${option.label}. ${escapeHtml(option.text)}`;
+          const label = `${option.label}. ${escapeHtml(option.text)}`;
           return `<button class="${cls}" data-question-id="${q.practiceQuestionId}" data-option="${option.label}" ${result ? 'disabled' : ''}>${label}</button>`;
         }).join('');
       }
