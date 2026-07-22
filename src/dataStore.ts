@@ -153,6 +153,12 @@ export interface StrategyAdjustmentLog {
   createdAt: string;
 }
 
+export interface StudyPlanTaskProgress {
+  studentId: string;
+  completedTaskKeys: string[];
+  updatedAt: string;
+}
+
 const now = (): string => new Date().toISOString();
 
 function createDefaultStrategyProfile(studentId: string): StudentStrategyProfile {
@@ -184,6 +190,7 @@ export class InMemoryDataStore {
   strategyLogs = new Map<string, StrategyAdjustmentLog[]>();
   processedAttemptIds = new Set<string>();
   wrongBookEntries = new Map<string, WrongBookEntry>();
+  studyPlanProgress = new Map<string, StudyPlanTaskProgress>();
 
   createStudent(input: Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'grade'> & { grade?: string }): Student {
     const timestamp = now();
@@ -199,6 +206,7 @@ export class InMemoryDataStore {
     this.strategyProfiles.set(student.id, createDefaultStrategyProfile(student.id));
     this.weakPoints.set(student.id, []);
     this.strategyLogs.set(student.id, []);
+    this.studyPlanProgress.set(student.id, { studentId: student.id, completedTaskKeys: [], updatedAt: timestamp });
     return student;
   }
 
@@ -213,6 +221,9 @@ export class InMemoryDataStore {
     if (!this.strategyLogs.has(input.id)) {
       this.strategyLogs.set(input.id, []);
     }
+    if (!this.studyPlanProgress.has(input.id)) {
+      this.studyPlanProgress.set(input.id, { studentId: input.id, completedTaskKeys: [], updatedAt: now() });
+    }
   }
 
   removeStudent(studentId: string): void {
@@ -221,6 +232,7 @@ export class InMemoryDataStore {
     this.strategyProfiles.delete(studentId);
     this.weakPoints.delete(studentId);
     this.strategyLogs.delete(studentId);
+    this.studyPlanProgress.delete(studentId);
 
     // 浼氳瘽鍙婂叾璁茶В浜嬩欢锛坋xplanationEvents 鎸?sessionId 绱㈠紩锛?
     const sessionIds = [...this.sessions.values()]
@@ -425,6 +437,28 @@ export class InMemoryDataStore {
     return this.strategyLogs.get(studentId) ?? [];
   }
 
+  getStudyPlanProgress(studentId: string): StudyPlanTaskProgress {
+    return this.studyPlanProgress.get(studentId) ?? {
+      studentId,
+      completedTaskKeys: [],
+      updatedAt: now(),
+    };
+  }
+
+  setStudyPlanTaskCompleted(studentId: string, taskKey: string, completed: boolean): StudyPlanTaskProgress {
+    const current = this.getStudyPlanProgress(studentId);
+    const set = new Set(current.completedTaskKeys);
+    if (completed) set.add(taskKey);
+    else set.delete(taskKey);
+    const next: StudyPlanTaskProgress = {
+      studentId,
+      completedTaskKeys: [...set],
+      updatedAt: now(),
+    };
+    this.studyPlanProgress.set(studentId, next);
+    return next;
+  }
+
   updateWeakPoint(studentId: string, knowledgePoint: string, wasCorrect: boolean): WeakPointSnapshot {
     const points = this.weakPoints.get(studentId) ?? [];
     const existing = points.find((item) => item.knowledgePoint === knowledgePoint);
@@ -543,6 +577,7 @@ export class InMemoryDataStore {
       strategyLogs: [...this.strategyLogs.entries()],
       processedAttemptIds: [...this.processedAttemptIds],
       wrongBookEntries: [...this.wrongBookEntries.values()],
+      studyPlanProgress: [...this.studyPlanProgress.entries()],
     };
     try {
       fs.writeFileSync(storePath, JSON.stringify(snapshot, null, 2), 'utf8');
@@ -565,6 +600,7 @@ export class InMemoryDataStore {
       this.strategyLogs = new Map(snap.strategyLogs ?? []);
       this.processedAttemptIds = new Set(snap.processedAttemptIds ?? []);
       this.wrongBookEntries = new Map((snap.wrongBookEntries ?? []).map((e: WrongBookEntry) => [e.id, e]));
+      this.studyPlanProgress = new Map(snap.studyPlanProgress ?? []);
     } catch {
       /* ignore corrupt file */
     }

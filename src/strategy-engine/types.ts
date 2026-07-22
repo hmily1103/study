@@ -57,12 +57,15 @@ export interface StrategyDecision {
 }
 
 export interface AgentPlanAction {
+  actionId: string;
   title: string;
   detail: string;
   priority: 'high' | 'medium' | 'low';
+  completed?: boolean;
 }
 
 export interface AgentThreeDayPlanDay {
+  dayKey: string;
   dateLabel: string;
   theme: string;
   goal: string;

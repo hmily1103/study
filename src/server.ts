@@ -46,8 +46,7 @@ function createAgentPlan(studentId: string, summary?: { totalAttempts?: number; 
   const student = store.getStudent(studentId);
   const profile = store.getStrategyProfile(studentId);
   const weakPoints = store.getWeakPoints(studentId);
-
-  return buildAgentPlan({
+  const plan = buildAgentPlan({
     profile,
     weakPoints,
     accuracy: summary?.accuracy ?? 0,
@@ -55,6 +54,18 @@ function createAgentPlan(studentId: string, summary?: { totalAttempts?: number; 
     dailyStudyMinutes: student?.dailyStudyMinutes,
     questionBankCount: loadBank().length,
   });
+  const progress = store.getStudyPlanProgress(studentId);
+  const completedSet = new Set(progress.completedTaskKeys);
+  return {
+    ...plan,
+    threeDayPlan: (plan.threeDayPlan || []).map((day) => ({
+      ...day,
+      tasks: (day.tasks || []).map((task) => ({
+        ...task,
+        completed: completedSet.has(`${day.dayKey}::${task.actionId}`),
+      })),
+    })),
+  };
 }
 
 type BankPoolItem = {
@@ -425,6 +436,145 @@ app.get('/api/v1/students/:studentId/progress', (req, res) => {
       weakPoints: store.getWeakPoints(student.id),
       recent: recent.slice(0, 15),
       agentPlan: createAgentPlan(student.id, summary),
+    }),
+  );
+});
+
+app.get('/api/v1/students/:studentId/weekly-review', (req, res) => {
+  const student = store.getStudent(req.params.studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+
+  const now = new Date();
+  const periodEnd = now.toISOString();
+  const startDate = new Date(now);
+  startDate.setDate(now.getDate() - 6);
+  startDate.setHours(0, 0, 0, 0);
+  const periodStart = startDate.toISOString();
+
+  const questions = store.getQuestionsForStudent(student.id);
+  const questionMap = new Map(questions.map((q) => [q.id, q]));
+  const attempts = questions
+    .flatMap((q) => store.getAttemptsForQuestion(q.id))
+    .filter((attempt) => attempt.submittedAt >= periodStart && attempt.submittedAt <= periodEnd);
+
+  const totalAttempts = attempts.length;
+  const correctAttempts = attempts.filter((attempt) => attempt.result === 'correct').length;
+  const accuracy = totalAttempts ? Number((correctAttempts / totalAttempts).toFixed(2)) : 0;
+
+  const strategyLogs = store
+    .getStrategyLogs(student.id)
+    .filter((log) => log.createdAt >= periodStart && log.createdAt <= periodEnd)
+    .slice(0, 6);
+
+  const sessionIds = [...store.sessions.values()]
+    .filter((session) => session.studentId === student.id)
+    .map((session) => session.id);
+  const explanationEvents = sessionIds
+    .flatMap((sessionId) => store.getExplanationEvents(sessionId))
+    .filter((event) => (event.createdAt || '') >= periodStart && (event.createdAt || '') <= periodEnd);
+
+  const signalCounts = {
+    hintUsed: explanationEvents.filter((event) => event.eventType === 'clicked_hint').length,
+    fullSolutionViewed: explanationEvents.filter((event) => event.eventType === 'clicked_full_solution').length,
+    understood: explanationEvents.filter((event) => event.eventType === 'marked_understood').length,
+    stillConfused: explanationEvents.filter((event) => event.eventType === 'marked_still_confused').length,
+    abandoned: explanationEvents.filter((event) => event.eventType === 'abandoned_session').length,
+  };
+
+  const plan = createAgentPlan(student.id, { totalAttempts, accuracy });
+  const totalPlanTasks = (plan.threeDayPlan || []).reduce((sum, day) => sum + (day.tasks || []).length, 0);
+  const completedPlanTasks = (plan.threeDayPlan || []).reduce(
+    (sum, day) => sum + (day.tasks || []).filter((task) => task.completed).length,
+    0,
+  );
+
+  const dateKeys = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(startDate);
+    date.setDate(startDate.getDate() + index);
+    return date.toISOString().slice(0, 10);
+  });
+
+  const attemptsByDay = new Map<string, { attempts: number; correct: number }>();
+  for (const attempt of attempts) {
+    const dayKey = attempt.submittedAt.slice(0, 10);
+    const bucket = attemptsByDay.get(dayKey) ?? { attempts: 0, correct: 0 };
+    bucket.attempts += 1;
+    if (attempt.result === 'correct') bucket.correct += 1;
+    attemptsByDay.set(dayKey, bucket);
+  }
+
+  const completedTaskKeys = new Set(store.getStudyPlanProgress(student.id).completedTaskKeys);
+  const completedTasksByDay = new Map<string, number>();
+  for (const key of completedTaskKeys) {
+    const [dayKey] = key.split('::');
+    if (dayKey >= periodStart.slice(0, 10) && dayKey <= periodEnd.slice(0, 10)) {
+      completedTasksByDay.set(dayKey, (completedTasksByDay.get(dayKey) ?? 0) + 1);
+    }
+  }
+
+  const dailyReview = dateKeys.map((dayKey) => {
+    const bucket = attemptsByDay.get(dayKey) ?? { attempts: 0, correct: 0 };
+    return {
+      dayKey,
+      label: `${dayKey.slice(5, 7)}-${dayKey.slice(8, 10)}`,
+      attempts: bucket.attempts,
+      correct: bucket.correct,
+      accuracy: bucket.attempts ? Number((bucket.correct / bucket.attempts).toFixed(2)) : 0,
+      completedTasks: completedTasksByDay.get(dayKey) ?? 0,
+    };
+  });
+
+  const wrongBook = store.getWrongBook(student.id);
+  const newWrongCount = wrongBook.filter((entry) => entry.firstWrongAt >= periodStart && entry.firstWrongAt <= periodEnd).length;
+  const reviewedWrongCount = wrongBook.filter((entry) => (entry.lastReviewedAt || '') >= periodStart && (entry.lastReviewedAt || '') <= periodEnd).length;
+
+  const knowledgePointStats = new Map<string, { attempts: number; wrong: number; correct: number }>();
+  for (const attempt of attempts) {
+    const question = questionMap.get(attempt.practiceQuestionId);
+    if (!question) continue;
+    const wrongEntry = store.getWrongBookEntryByQuestion(student.id, question.id);
+    const knowledgePoint = wrongEntry?.knowledgePoint || question.prompt || question.questionText.slice(0, 16);
+    const bucket = knowledgePointStats.get(knowledgePoint) ?? { attempts: 0, wrong: 0, correct: 0 };
+    bucket.attempts += 1;
+    if (attempt.result === 'correct') bucket.correct += 1;
+    else if (attempt.result === 'incorrect') bucket.wrong += 1;
+    knowledgePointStats.set(knowledgePoint, bucket);
+  }
+  const weeklyWeakPoints = [...knowledgePointStats.entries()]
+    .map(([knowledgePoint, value]) => ({ knowledgePoint, ...value }))
+    .sort((a, b) => b.wrong - a.wrong || b.attempts - a.attempts)
+    .slice(0, 5);
+
+  const highlights: string[] = [];
+  if (totalAttempts >= 12) highlights.push(`本周完成了 ${totalAttempts} 次作答，练习节奏已经建立起来。`);
+  if (accuracy >= 0.75 && totalAttempts > 0) highlights.push(`本周整体正确率约 ${Math.round(accuracy * 100)}%，说明当前训练有明显吸收。`);
+  if (completedPlanTasks >= 4) highlights.push(`三天计划已完成 ${completedPlanTasks} 项，执行力不错。`);
+  if (signalCounts.understood > signalCounts.stillConfused) highlights.push('“我看懂了”的次数多于“我还不会”，说明理解反馈在变积极。');
+  if (!highlights.length) highlights.push('本周数据还在积累中，继续保持练习，复盘会越来越有参考价值。');
+
+  res.json(
+    ok({
+      studentId: student.id,
+      periodStart,
+      periodEnd,
+      overview: {
+        totalAttempts,
+        accuracy,
+        completedPlanTasks,
+        totalPlanTasks,
+        newWrongCount,
+        reviewedWrongCount,
+      },
+      dailyReview,
+      currentWeakPoints: store.getWeakPoints(student.id).slice(0, 5),
+      weeklyWeakPoints,
+      strategyChanges: strategyLogs,
+      explanationSignals: signalCounts,
+      highlights,
+      agentPlan: plan,
     }),
   );
 });
@@ -862,6 +1012,23 @@ app.get('/api/v1/students/:studentId/agent-plan', (req, res) => {
   };
 
   res.json(ok({ studentId: student.id, agentPlan: createAgentPlan(student.id, summary) }));
+});
+
+app.patch('/api/v1/students/:studentId/study-plan/tasks', (req, res) => {
+  const { studentId } = req.params;
+  const { dayKey, actionId, completed } = req.body ?? {};
+  const student = store.getStudent(studentId);
+  if (!student) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+  if (!dayKey || !actionId) {
+    res.status(400).json({ code: 400, message: 'dayKey and actionId are required', data: null });
+    return;
+  }
+  const taskKey = `${String(dayKey)}::${String(actionId)}`;
+  const progress = store.setStudyPlanTaskCompleted(studentId, taskKey, Boolean(completed));
+  res.json(ok({ studentId, progress, agentPlan: createAgentPlan(studentId) }));
 });
 
 app.post('/api/v1/explanation-events', (req, res) => {

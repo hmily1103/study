@@ -328,6 +328,7 @@
           <button data-view="llm" class="parent-only">大模型配置</button>
           <button data-view="bank" id="navBank">题库</button>
           <button data-view="progress" class="parent-only">进度看板</button>
+          <button data-view="weekly" class="parent-only">一周复盘</button>
           <button data-view="wrongbook">错题本</button>
         </nav>
         <div class="role-switch">
@@ -579,6 +580,11 @@
         <div id="progressPanel"></div>
       </section>
 
+      <section id="view-weekly" class="view parent-only">
+        <p class="subhead">这里看最近 7 天的训练复盘：练了多少、稳了哪些、哪些地方还在反复卡住，以及 Agent 为什么会这样调整你下一轮的策略。</p>
+        <div id="weeklyReviewPanel"></div>
+      </section>
+
       <section id="view-wrongbook" class="view">
         <p class="subhead">练错的题会自动进这里，也可以手动☆收藏。越练越懂自己——这是和"一次性网页聊天"最不一样的价值。点「标记掌握」可从待巩固移到已掌握。</p>
         <div class="toolbar no-print" style="margin-bottom:10px;"><button id="exportWrongBookPdf" class="secondary">导出 PDF（错题本）</button></div>
@@ -619,6 +625,8 @@
         lastAnalyzedText: '',
         latestStrategyData: null,
         latestAgentPlan: null,
+        abandonedAnalysisIds: new Set(),
+        weeklyReviewData: null,
       };
 
       const $ = (id) => document.getElementById(id);
@@ -636,6 +644,7 @@
         });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         if (name === 'progress') renderProgress();
+        if (name === 'weekly') renderWeeklyReview();
         if (name === 'wrongbook') renderWrongBook();
       }
 
@@ -770,7 +779,7 @@
                       <div class="small" style="margin-top:6px;">${escapeHtml(day.goal || '')}</div>
                       <ul class="list">
                         ${(day.tasks || [])
-                          .map((item) => `<li><strong>${escapeHtml(item.title)}</strong>：${escapeHtml(item.detail)} <span class="small">(${priorityLabel(item.priority)})</span></li>`)
+                          .map((item) => `<li><label style="display:flex; gap:8px; align-items:flex-start; color:inherit;"><input type="checkbox" data-plan-day="${escapeHtml(day.dayKey)}" data-plan-action="${escapeHtml(item.actionId)}" ${item.completed ? 'checked' : ''} /><span><strong>${escapeHtml(item.title)}</strong>：${escapeHtml(item.detail)} <span class="small">(${priorityLabel(item.priority)})</span></span></label></li>`)
                           .join('')}
                       </ul>
                     </div>`,
@@ -872,6 +881,12 @@
             await startAgentNextPractice();
           };
         });
+        document.querySelectorAll('[data-plan-day][data-plan-action]').forEach((input) => {
+          input.onchange = async (event) => {
+            const target = event.currentTarget;
+            await togglePlanTask(target.dataset.planDay, target.dataset.planAction, target.checked);
+          };
+        });
       }
 
       async function startAgentNextPractice() {
@@ -898,6 +913,51 @@
         } catch (error) {
           alert(error.message);
         }
+      }
+
+      async function togglePlanTask(dayKey, actionId, completed) {
+        if (!state.studentId) return;
+        try {
+          const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/study-plan/tasks`, 'PATCH', {
+            dayKey,
+            actionId,
+            completed,
+          });
+          state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+          renderStrategyPanel();
+          if ($('view-progress')?.classList.contains('active')) await renderProgress();
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
+      function shouldRecordAbandonedSession() {
+        if (!state.analysisId || state.abandonedAnalysisIds.has(state.analysisId)) return false;
+        if (!state.practiceQuestions.length) return true;
+        return state.answeredQuestionIds.size < state.practiceQuestions.length;
+      }
+
+      function markAbandonedRecorded() {
+        if (state.analysisId) state.abandonedAnalysisIds.add(state.analysisId);
+      }
+
+      function sendAbandonedSessionBeacon() {
+        if (!shouldRecordAbandonedSession()) return;
+        const payload = JSON.stringify({
+          studentId: state.studentId,
+          sessionId: state.sessionId,
+          analysisId: state.analysisId,
+          eventType: 'abandoned_session',
+        });
+        const blob = new Blob([payload], { type: 'application/json' });
+        const sent = navigator.sendBeacon ? navigator.sendBeacon('/api/v1/explanation-events', blob) : false;
+        if (sent) markAbandonedRecorded();
+      }
+
+      async function recordAbandonedSession() {
+        if (!shouldRecordAbandonedSession()) return;
+        const ok = await recordExplanationEvent('abandoned_session');
+        if (ok) markAbandonedRecorded();
       }
 
       function renderFinalAnswer(text) {
@@ -1594,8 +1654,84 @@
             </div>
             ${planHtml}
           `;
+          bindAgentPlanActions();
         } catch (error) {
           el.innerHTML = `<div class="card"><div class="small">加载失败：${escapeHtml(error.message)}</div></div>`;
+        }
+      }
+
+      async function renderWeeklyReview() {
+        const panel = $('weeklyReviewPanel');
+        if (!panel) return;
+        if (!state.studentId) {
+          panel.innerHTML = '<div class="card"><div class="small">请先在「学生信息」页选择一名学生，再看一周复盘。</div></div>';
+          return;
+        }
+        try {
+          const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/weekly-review`);
+          state.weeklyReviewData = data;
+          const overview = data.overview || {};
+          const dailyRows = (data.dailyReview || [])
+            .map((day) => `
+              <div class="card" style="padding:12px;">
+                <div><strong>${escapeHtml(day.label)}</strong></div>
+                <div class="small" style="margin-top:6px;">作答 ${day.attempts} 次 · 答对 ${day.correct} 次 · 正确率 ${Math.round((day.accuracy || 0) * 100)}%</div>
+                <div class="small">完成计划 ${day.completedTasks} 项</div>
+              </div>`)
+            .join('');
+          const signal = data.explanationSignals || {};
+          const signalRows = [
+            `看提示 ${signal.hintUsed || 0} 次`,
+            `看完整解析 ${signal.fullSolutionViewed || 0} 次`,
+            `我看懂了 ${signal.understood || 0} 次`,
+            `我还不会 ${signal.stillConfused || 0} 次`,
+            `中途放弃 ${signal.abandoned || 0} 次`,
+          ]
+            .map((item) => `<span class="tag">${escapeHtml(item)}</span>`)
+            .join('');
+          const strategyRows = (data.strategyChanges || []).length
+            ? `<ul class="list">${data.strategyChanges.map((item) => `<li><strong>${new Date(item.createdAt).toLocaleDateString()}</strong>：${escapeHtml(item.triggerReason || '策略已更新')}</li>`).join('')}</ul>`
+            : '<div class="small">本周还没有策略调整记录。</div>';
+          const weakRows = (data.weeklyWeakPoints || []).length
+            ? `<ul class="list">${data.weeklyWeakPoints.map((item) => `<li><strong>${escapeHtml(item.knowledgePoint)}</strong>：错 ${item.wrong} · 对 ${item.correct} · 共 ${item.attempts} 次</li>`).join('')}</ul>`
+            : '<div class="small">本周还没有足够的作答数据来判断周内弱项。</div>';
+          const highlightRows = (data.highlights || []).length
+            ? `<ul class="list">${data.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+            : '<div class="small">继续积累数据后，这里会有更具体的复盘结论。</div>';
+          const planHtml = renderAgentPlan(data.agentPlan);
+
+          panel.innerHTML = `
+            <div class="dash-cards">
+              ${dashCard('本周作答', overview.totalAttempts ?? 0)}
+              ${dashCard('本周正确率', overview.accuracy ? `${Math.round(overview.accuracy * 100)}%` : '—')}
+              ${dashCard('计划完成', `${overview.completedPlanTasks ?? 0}/${overview.totalPlanTasks ?? 0}`)}
+              ${dashCard('新增错题', overview.newWrongCount ?? 0)}
+            </div>
+            <div class="card">
+              <h3>本周结论</h3>
+              ${highlightRows}
+            </div>
+            <div class="card">
+              <h3>7 天节奏</h3>
+              <div class="grid-2">${dailyRows || '<div class="small">本周还没有练习记录。</div>'}</div>
+            </div>
+            <div class="card">
+              <h3>理解信号</h3>
+              <div class="tag-row">${signalRows}</div>
+            </div>
+            <div class="card">
+              <h3>本周最容易反复卡住的点</h3>
+              ${weakRows}
+            </div>
+            <div class="card">
+              <h3>策略变化记录</h3>
+              ${strategyRows}
+            </div>
+            ${planHtml}
+          `;
+          bindAgentPlanActions();
+        } catch (error) {
+          panel.innerHTML = `<div class="card"><div class="small">加载一周复盘失败：${escapeHtml(error.message)}</div></div>`;
         }
       }
 
@@ -1733,7 +1869,8 @@
         }
       }
 
-      $('activeStudentSelect')?.addEventListener('change', () => {
+      $('activeStudentSelect')?.addEventListener('change', async () => {
+        await recordAbandonedSession();
         const id = $('activeStudentSelect').value;
         state.studentId = id;
         // 切换学生时重置本轮会话状态
@@ -1753,6 +1890,7 @@
         renderActiveStudentInfo();
         refreshStrategyInsights();
         if ($('view-progress')?.classList.contains('active')) renderProgress();
+        if ($('view-weekly')?.classList.contains('active')) renderWeeklyReview();
         if ($('view-wrongbook')?.classList.contains('active')) renderWrongBook();
       });
 
@@ -1792,6 +1930,7 @@
         renderActiveStudentInfo();
         if (state.studentId) refreshStrategyInsights();
         else resetStrategyViews();
+        if (!state.studentId) state.weeklyReviewData = null;
       }
 
       function applyStudentToForm(s) {
@@ -1897,6 +2036,9 @@
           return false;
         }
         if (state.analyzing) return false;
+        if (state.analysisId && text !== state.lastAnalyzedText) {
+          await recordAbandonedSession();
+        }
         if (!force && text === state.lastAnalyzedText) return false; // 同一题已分析过，避免重复调用
         state.analyzing = true;
         try {
@@ -2502,6 +2644,16 @@
       $('smartPracticeBtn').addEventListener('click', startSmartPractice);
       $('closeSmartPracticeBtn')?.addEventListener('click', () => {
         $('smartPracticePanel').style.display = 'none';
+      });
+
+      window.addEventListener('pagehide', () => {
+        sendAbandonedSessionBeacon();
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          sendAbandonedSessionBeacon();
+        }
       });
 
       $('extractBankBtn').addEventListener('click', extractBank);
