@@ -57,6 +57,122 @@ function createAgentPlan(studentId: string, summary?: { totalAttempts?: number; 
   });
 }
 
+type BankPoolItem = {
+  entryId: string;
+  entryTitle: string;
+  difficulty: 'basic' | 'medium' | 'advanced';
+  knowledgePoints: string[];
+  item: {
+    id: string;
+    stem: string;
+    options: BankOption[];
+  };
+};
+
+function buildWeakScoreMap(studentId: string) {
+  const weakPoints = store.getWeakPoints(studentId);
+  const weakScore = new Map<string, number>();
+  for (const w of weakPoints) {
+    const pc = w.practiceCount || 0;
+    let score = 0.4;
+    if (pc > 0) {
+      const rate = w.correctCount / pc;
+      score = 1 - rate;
+      score += Math.min(pc, 10) * 0.03;
+    }
+    weakScore.set(w.knowledgePoint, score);
+  }
+  return weakScore;
+}
+
+function buildBankPool(entries: QuestionBankEntry[]): BankPoolItem[] {
+  const pool: BankPoolItem[] = [];
+  for (const e of entries) {
+    const kps = e.knowledgePoints.length ? e.knowledgePoints : ['未分类'];
+    for (const it of e.items || []) {
+      pool.push({
+        entryId: e.id,
+        entryTitle: e.title || e.questionType || '未命名',
+        difficulty: e.difficulty || 'basic',
+        knowledgePoints: kps,
+        item: { id: it.id, stem: it.stem, options: it.options },
+      });
+    }
+  }
+  return pool;
+}
+
+function preferredAgentDifficulty(studentId: string) {
+  const plan = createAgentPlan(studentId);
+  const profile = store.getStrategyProfile(studentId);
+  if (plan.focusMode === 'foundation_repair') return 'basic' as const;
+  if (plan.focusMode === 'stabilize_accuracy') return 'medium' as const;
+  if (plan.focusMode === 'difficulty_upgrade') {
+    return profile.difficultyReadinessScore >= 8 ? ('advanced' as const) : ('medium' as const);
+  }
+  return profile.difficultyReadinessScore >= 4 ? ('medium' as const) : ('basic' as const);
+}
+
+function defaultAgentPracticeCount(studentId: string) {
+  const plan = createAgentPlan(studentId);
+  if (plan.focusMode === 'foundation_repair') return 5;
+  if (plan.focusMode === 'difficulty_upgrade') return 8;
+  return 6;
+}
+
+function selectAgentPracticeItems(studentId: string, requestedCount?: unknown) {
+  const entries = loadBank();
+  const pool = buildBankPool(entries);
+  const weakPoints = store.getWeakPoints(studentId);
+  const plan = createAgentPlan(studentId);
+  const weakScore = buildWeakScoreMap(studentId);
+  const focusKnowledgePoints = new Set((plan.focusKnowledgePoints || []).filter(Boolean));
+  const targetDifficulty = preferredAgentDifficulty(studentId);
+
+  if (!pool.length) {
+    return {
+      selected: [] as BankPoolItem[],
+      weakPoints,
+      agentPlan: plan,
+      reason: '题库为空，先去采集或生成一些题目。',
+    };
+  }
+
+  const scored = pool.map((p) => {
+    let score = 0;
+
+    for (const kp of p.knowledgePoints) {
+      if (weakScore.has(kp)) score += weakScore.get(kp)!;
+      if (focusKnowledgePoints.has(kp)) score += 1.2;
+    }
+
+    if (score === 0) score = 0.08;
+
+    if (p.difficulty === targetDifficulty) score += 0.9;
+    else if (targetDifficulty === 'basic' && p.difficulty !== 'basic') score -= 0.6;
+    else if (targetDifficulty === 'medium' && p.difficulty === 'advanced') score -= 0.35;
+    else if (targetDifficulty === 'advanced' && p.difficulty === 'basic') score -= 0.2;
+
+    return { ...p, score: score + Math.random() * 0.001 };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const take = Math.max(1, Math.min(Number(requestedCount) || defaultAgentPracticeCount(studentId), scored.length));
+
+  return {
+    selected: scored.slice(0, take).map((p) => ({
+      entryId: p.entryId,
+      entryTitle: p.entryTitle,
+      difficulty: p.difficulty,
+      knowledgePoints: p.knowledgePoints,
+      item: p.item,
+    })),
+    weakPoints,
+    agentPlan: plan,
+    reason: `已按 Agent 当前模式「${plan.summary}」自动挑出下一轮更值得练的题。`,
+  };
+}
+
 app.get('/health', (_req, res) => {
   res.json(ok({ status: 'healthy' }));
 });
@@ -657,6 +773,17 @@ app.post('/api/v1/bank-practice/smart-select', (req, res) => {
   }));
 
   res.json(ok({ selected, reason: '已优先抽取当前弱项知识点对应的题目。', weakPoints }));
+});
+
+app.post('/api/v1/agent/next-practice', (req, res) => {
+  const { studentId, count } = req.body ?? {};
+  if (!store.getStudent(studentId)) {
+    res.status(404).json(notFound('student not found'));
+    return;
+  }
+
+  const result = selectAgentPracticeItems(studentId, count);
+  res.json(ok(result));
 });
 
 app.post('/api/v1/bank-practice/smart-evaluate', (req, res) => {

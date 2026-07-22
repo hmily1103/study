@@ -62,10 +62,18 @@ export interface AgentPlanAction {
   priority: 'high' | 'medium' | 'low';
 }
 
+export interface AgentThreeDayPlanDay {
+  dateLabel: string;
+  theme: string;
+  goal: string;
+  tasks: AgentPlanAction[];
+}
+
 export interface AgentPlan {
   focusMode: 'foundation_repair' | 'weak_point_drill' | 'stabilize_accuracy' | 'difficulty_upgrade';
   summary: string;
   focusKnowledgePoints: string[];
   nextActions: AgentPlanAction[];
   why: string[];
+  threeDayPlan: AgentThreeDayPlanDay[];
 }

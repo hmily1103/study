@@ -612,10 +612,13 @@
         lastWeakPoints: [],
         smartResults: {},
         smartItems: [],
+        smartPracticeReason: '',
         mode: 'parent',
         collectedSet: new Set(),
         analyzing: false,
         lastAnalyzedText: '',
+        latestStrategyData: null,
+        latestAgentPlan: null,
       };
 
       const $ = (id) => document.getElementById(id);
@@ -719,6 +722,184 @@
         `;
       }
 
+      function resetStrategyViews() {
+        state.latestStrategyData = null;
+        state.latestAgentPlan = null;
+        $('strategyPanel').innerHTML = '<div class="small">完成一轮练习后，这里会显示 Agent 如何调整下一次讲解方式。</div>';
+      }
+
+      function focusModeLabel(mode) {
+        return {
+          foundation_repair: '先补基础',
+          weak_point_drill: '弱点专练',
+          stabilize_accuracy: '稳正确率',
+          difficulty_upgrade: '准备提难度',
+        }[mode] || mode || '未生成';
+      }
+
+      function priorityLabel(priority) {
+        return {
+          high: '高优先级',
+          medium: '中优先级',
+          low: '低优先级',
+        }[priority] || priority || '普通';
+      }
+
+      function renderAgentPlan(plan) {
+        if (!plan) {
+          return '<div class="small">继续练习后，Agent 会生成下一步建议。</div>';
+        }
+        const focusTags = (plan.focusKnowledgePoints || []).length
+          ? plan.focusKnowledgePoints.map((item) => `<span class="tag">${escapeHtml(item)}</span>`).join('')
+          : '<span class="tag">先积累更多作答数据</span>';
+        const actions = (plan.nextActions || []).length
+          ? `<ul class="list">${plan.nextActions.map((item) => `<li><strong>${escapeHtml(item.title)}</strong>：${escapeHtml(item.detail)} <span class="small">(${priorityLabel(item.priority)})</span></li>`).join('')}</ul>`
+          : '<div class="small">暂时还没有具体动作建议。</div>';
+        const why = (plan.why || []).length
+          ? `<ul class="list">${plan.why.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+          : '<div class="small">继续积累练习数据后，原因会更清晰。</div>';
+        const threeDayPlan = (plan.threeDayPlan || []).length
+          ? `
+            <div class="card" style="margin-top:12px;">
+              <h3>三天短计划</h3>
+              ${(plan.threeDayPlan || [])
+                .map(
+                  (day) => `
+                    <div class="card" style="margin-top:10px;">
+                      <div><strong>${escapeHtml(day.dateLabel)}</strong> · ${escapeHtml(day.theme || '训练安排')}</div>
+                      <div class="small" style="margin-top:6px;">${escapeHtml(day.goal || '')}</div>
+                      <ul class="list">
+                        ${(day.tasks || [])
+                          .map((item) => `<li><strong>${escapeHtml(item.title)}</strong>：${escapeHtml(item.detail)} <span class="small">(${priorityLabel(item.priority)})</span></li>`)
+                          .join('')}
+                      </ul>
+                    </div>`,
+                )
+                .join('')}
+            </div>
+          `
+          : '';
+        return `
+          <div class="card" style="margin-top:12px;">
+            <h3>Agent 下一步建议</h3>
+            <div><strong>当前模式：</strong>${focusModeLabel(plan.focusMode)}</div>
+            <div style="margin-top:6px;"><strong>一句话判断：</strong>${escapeHtml(plan.summary || '继续围绕当前弱点练习。')}</div>
+            <div style="margin-top:10px;"><strong>聚焦知识点：</strong></div>
+            <div class="tag-row">${focusTags}</div>
+            <div style="margin-top:10px;"><strong>今日任务：</strong></div>
+            ${actions}
+            <div style="margin-top:10px;"><strong>为什么这样安排：</strong></div>
+            ${why}
+            <div class="button-row" style="margin-top:12px;">
+              <button class="secondary" data-agent-next-practice="1">按 Agent 建议开始下一轮</button>
+            </div>
+            ${threeDayPlan}
+          </div>
+        `;
+      }
+
+      function renderStrategyPanel() {
+        const strategy = state.latestStrategyData;
+        const plan = state.latestAgentPlan;
+        if (!strategy && !plan) {
+          resetStrategyViews();
+          return;
+        }
+        const strategyHtml = strategy
+          ? `
+            <div><strong>讲解风格：</strong>${strategy.preferredExplanationStyle}</div>
+            <div><strong>起始难度：</strong>${strategy.preferredDifficultyStart}</div>
+            <div><strong>提示容忍度：</strong>${strategy.hintToleranceLevel}</div>
+            <div><strong>完整解析依赖分：</strong>${strategy.fullSolutionDependencyScore}</div>
+            <div><strong>提示吸收分：</strong>${strategy.hintAbsorptionScore}</div>
+            <div><strong>难度承受分：</strong>${strategy.difficultyReadinessScore}</div>
+          `
+          : '<div class="small">还没有策略画像，先完成一轮题目练习。</div>';
+        const reasons = strategy?.reasons?.length
+          ? `<ul class="list">${strategy.reasons.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+          : '<div class="small">本轮还没有新的策略变化原因。</div>';
+
+        $('strategyPanel').innerHTML = `
+          ${strategyHtml}
+          <p style="margin-top:10px;"><strong>策略变化原因：</strong></p>
+          ${reasons}
+          ${renderAgentPlan(plan)}
+        `;
+        bindAgentPlanActions();
+      }
+
+      async function refreshStrategyInsights() {
+        if (!state.studentId) {
+          resetStrategyViews();
+          return;
+        }
+        try {
+          const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/strategy-profile`);
+          state.latestStrategyData = {
+            ...(data.strategyProfile || {}),
+            reasons: [],
+          };
+          state.latestAgentPlan = data.agentPlan || null;
+          renderStrategyPanel();
+        } catch (error) {
+          $('strategyPanel').innerHTML = `<div class="small">加载策略画像失败：${escapeHtml(error.message)}</div>`;
+        }
+      }
+
+      async function recordExplanationEvent(eventType, successMessage) {
+        if (!state.analysisId) {
+          alert('请先分析题目');
+          return false;
+        }
+        try {
+          await api('/api/v1/explanation-events', 'POST', {
+            studentId: state.studentId,
+            sessionId: state.sessionId,
+            analysisId: state.analysisId,
+            eventType,
+          });
+          if (successMessage) alert(successMessage);
+          return true;
+        } catch (error) {
+          alert(error.message);
+          return false;
+        }
+      }
+
+      function bindAgentPlanActions() {
+        document.querySelectorAll('[data-agent-next-practice]').forEach((btn) => {
+          btn.onclick = async () => {
+            await startAgentNextPractice();
+          };
+        });
+      }
+
+      async function startAgentNextPractice() {
+        if (!state.studentId) {
+          alert('请先选择学生。');
+          return;
+        }
+        try {
+          const data = await api('/api/v1/agent/next-practice', 'POST', {
+            studentId: state.studentId,
+          });
+          if (!data.selected || !data.selected.length) {
+            alert(data.reason || '当前还没有可用于下一轮的题目。');
+            return;
+          }
+          state.smartItems = data.selected;
+          state.smartResults = {};
+          state.smartPracticeReason = data.reason || '';
+          state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+          showView('bank');
+          renderSmartPractice();
+          $('smartPracticePanel').style.display = 'block';
+          $('smartPracticePanel').scrollIntoView({ behavior: 'smooth' });
+        } catch (error) {
+          alert(error.message);
+        }
+      }
+
       function renderFinalAnswer(text) {
         if (!text) return '';
         const raw = escapeHtml(text);
@@ -769,9 +950,19 @@
           <div class="ex-card ex-full"><div class="ex-card-h">📖 完整讲解</div>${renderFinalAnswer(ec.finalAnswer || '')}</div>
           <div class="button-row" style="margin-top: 12px;">
             <button id="generatePracticeBtn">生成练习题</button>
+            <button id="understoodBtn" class="secondary">我看懂了</button>
+            <button id="confusedBtn" class="secondary">我还不会</button>
           </div>
         `;
         $('generatePracticeBtn').addEventListener('click', generatePractice);
+        $('understoodBtn').addEventListener('click', async () => {
+          const ok = await recordExplanationEvent('marked_understood', '已记录：学生表示已经看懂。');
+          if (ok) await refreshStrategyInsights();
+        });
+        $('confusedBtn').addEventListener('click', async () => {
+          const ok = await recordExplanationEvent('marked_still_confused', '已记录：学生表示暂时还不会。');
+          if (ok) await refreshStrategyInsights();
+        });
       }
 
       function renderPracticeSummary() {
@@ -1018,16 +1209,12 @@
       }
 
       function renderStrategy(data) {
-        $('strategyPanel').innerHTML = `
-          <div><strong>讲解风格：</strong>${data.updatedStrategy.preferredExplanationStyle}</div>
-          <div><strong>起始难度：</strong>${data.updatedStrategy.preferredDifficultyStart}</div>
-          <div><strong>提示容忍度：</strong>${data.updatedStrategy.hintToleranceLevel}</div>
-          <div><strong>完整解析依赖分：</strong>${data.updatedStrategy.fullSolutionDependencyScore}</div>
-          <div><strong>提示吸收分：</strong>${data.updatedStrategy.hintAbsorptionScore}</div>
-          <div><strong>难度承受分：</strong>${data.updatedStrategy.difficultyReadinessScore}</div>
-          <p><strong>策略变化原因：</strong></p>
-          <ul class="list">${(data.reasons || []).map((item) => `<li>${item}</li>`).join('') || '<li>本轮保持原策略</li>'}</ul>
-        `;
+        state.latestStrategyData = {
+          ...(data.updatedStrategy || {}),
+          reasons: (data.reasons || []).length ? data.reasons : ['本轮保持原策略'],
+        };
+        state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+        renderStrategyPanel();
       }
 
       // ---- 全局 loading：所有 api 调用共用，慢请求（>220ms）才显示，避免抖动 ----
@@ -1384,6 +1571,7 @@
                 .join('') +
               '</ul>'
             : '<div class="small">还没有练习记录。</div>';
+          const planHtml = renderAgentPlan(data.agentPlan);
 
           el.innerHTML = `
             <div class="dash-cards">
@@ -1404,6 +1592,7 @@
               <h3>最近练习</h3>
               ${recentRows}
             </div>
+            ${planHtml}
           `;
         } catch (error) {
           el.innerHTML = `<div class="card"><div class="small">加载失败：${escapeHtml(error.message)}</div></div>`;
@@ -1555,11 +1744,14 @@
         state.latestResults = {};
         state.lastAnalyzedText = '';
         state.collectedSet = new Set();
+        state.latestStrategyData = null;
+        state.latestAgentPlan = null;
         $('analysisPanel').style.display = 'none';
         $('practicePanel').style.display = 'none';
         renderState();
         renderPracticeSummary();
         renderActiveStudentInfo();
+        refreshStrategyInsights();
         if ($('view-progress')?.classList.contains('active')) renderProgress();
         if ($('view-wrongbook')?.classList.contains('active')) renderWrongBook();
       });
@@ -1598,6 +1790,8 @@
         // 主页的活动学生下拉
         rebuildActiveSelect();
         renderActiveStudentInfo();
+        if (state.studentId) refreshStrategyInsights();
+        else resetStrategyViews();
       }
 
       function applyStudentToForm(s) {
@@ -1721,6 +1915,7 @@
           renderState();
           renderPracticeSummary();
           renderAnalysis(data);
+          await refreshStrategyInsights();
           return true;
         } catch (error) {
           if (!silent) alert(error.message);
@@ -1754,33 +1949,13 @@
       $('analyzeBtn').addEventListener('click', () => analyzeQuestion({ force: true }));
 
       $('hintBtn').addEventListener('click', async () => {
-        if (!state.analysisId) return alert('请先分析题目');
-        try {
-          await api('/api/v1/explanation-events', 'POST', {
-            studentId: state.studentId,
-            sessionId: state.sessionId,
-            analysisId: state.analysisId,
-            eventType: 'clicked_hint',
-          });
-          alert('已记录：学生先看了提示');
-        } catch (error) {
-          alert(error.message);
-        }
+        const ok = await recordExplanationEvent('clicked_hint', '已记录：学生先看了提示');
+        if (ok) await refreshStrategyInsights();
       });
 
       $('fullSolutionBtn').addEventListener('click', async () => {
-        if (!state.analysisId) return alert('请先分析题目');
-        try {
-          await api('/api/v1/explanation-events', 'POST', {
-            studentId: state.studentId,
-            sessionId: state.sessionId,
-            analysisId: state.analysisId,
-            eventType: 'clicked_full_solution',
-          });
-          alert('已记录：学生直接看了完整解析');
-        } catch (error) {
-          alert(error.message);
-        }
+        const ok = await recordExplanationEvent('clicked_full_solution', '已记录：学生直接看了完整解析');
+        if (ok) await refreshStrategyInsights();
       });
 
       $('evaluateStrategyBtn').addEventListener('click', async () => {
@@ -1792,6 +1967,7 @@
             analysisId: state.analysisId,
           });
           renderStrategy(data);
+          if ($('view-progress')?.classList.contains('active')) await renderProgress();
           alert('策略画像已更新，可以开始下一轮练习。');
         } catch (error) {
           alert(error.message);
@@ -2026,6 +2202,7 @@
           };
           const entry = (state.bankEntries || []).find((e) => e.id === entryId);
           if (entry) renderBankPractice(entry, data.weakPoints || state.lastWeakPoints || []);
+          await refreshStrategyInsights();
           if (state.mode === 'child') renderChildDashboard();
         } catch (error) {
           alert(error.message);
@@ -2061,6 +2238,12 @@
             <p><strong>变化原因：</strong></p>
             <ul class="list">${(data.reasons || []).map((x) => `<li>${x}</li>`).join('') || '<li>本轮保持原策略</li>'}</ul>
           `;
+          state.latestStrategyData = {
+            ...(data.updatedStrategy || {}),
+            reasons: (data.reasons || []).length ? data.reasons : ['本轮保持原策略'],
+          };
+          state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+          renderStrategyPanel();
           renderBankWeakFeedback(data.weakPoints, entry);
         } catch (error) {
           alert(error.message);
@@ -2229,6 +2412,7 @@
         }).join('');
 
         $('smartPracticeBody').innerHTML = `
+          ${state.smartPracticeReason ? `<div class="card" style="margin-bottom:12px;"><strong>Agent 安排理由：</strong>${escapeHtml(state.smartPracticeReason)}</div>` : ''}
           <div class="small">系统已按当前学生的弱项知识点，从全库抽出 <strong>${items.length}</strong> 道最该练的题。本轮已答：${answeredCount}　答对：${correctCount}</div>
           <div class="stack" style="margin-top:12px;">${itemsHtml}</div>
           <div class="button-row" style="margin-top:12px;">
@@ -2267,6 +2451,7 @@
             explanation: data.explanation,
           };
           renderSmartPractice();
+          await refreshStrategyInsights();
         } catch (error) {
           alert(error.message);
         }
@@ -2303,6 +2488,12 @@
             <p><strong>变化原因：</strong></p>
             <ul class="list">${(data.reasons || []).map((x) => `<li>${x}</li>`).join('') || '<li>本轮保持原策略</li>'}</ul>
           `;
+          state.latestStrategyData = {
+            ...(data.updatedStrategy || {}),
+            reasons: (data.reasons || []).length ? data.reasons : ['本轮保持原策略'],
+          };
+          state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+          renderStrategyPanel();
         } catch (error) {
           alert(error.message);
         }
