@@ -555,6 +555,29 @@ app.get('/api/v1/students/:studentId/weekly-review', (req, res) => {
   if (signalCounts.understood > signalCounts.stillConfused) highlights.push('“我看懂了”的次数多于“我还不会”，说明理解反馈在变积极。');
   if (!highlights.length) highlights.push('本周数据还在积累中，继续保持练习，复盘会越来越有参考价值。');
 
+  const nextWeekAdvice: string[] = [];
+  const topWeakPoint = weeklyWeakPoints[0]?.knowledgePoint || store.getWeakPoints(student.id)[0]?.knowledgePoint;
+  if (topWeakPoint) {
+    nextWeekAdvice.push(`下周优先围绕「${topWeakPoint}」安排 2 到 3 轮短练，先把最容易反复出错的点压下去。`);
+  }
+  if (totalAttempts < 8) {
+    nextWeekAdvice.push('下周先把训练频率提起来，建议至少练 4 天，每天完成 1 轮短练，先稳住节奏。');
+  }
+  if (accuracy > 0 && accuracy < 0.65) {
+    nextWeekAdvice.push('正确率还不够稳，下周先做基础难度和提示式讲解，做完马上复盘错因，不急着提难度。');
+  } else if (accuracy >= 0.8 && totalAttempts >= 8) {
+    nextWeekAdvice.push('如果下周前两轮仍保持较高正确率，可以把更多题目切到 medium，开始尝试提难度。');
+  }
+  if (signalCounts.stillConfused >= signalCounts.understood + 2 || signalCounts.abandoned >= 2) {
+    nextWeekAdvice.push('下周讲解策略要更短更直接，每次先做 1 题再反馈“看懂了/还不会”，避免一口气堆太多信息。');
+  }
+  if (totalPlanTasks > 0 && completedPlanTasks / totalPlanTasks < 0.5) {
+    nextWeekAdvice.push('三天计划完成率偏低，下周建议把单次任务拆小，优先完成每天最关键的前 1 到 2 项。');
+  }
+  if (!nextWeekAdvice.length) {
+    nextWeekAdvice.push('下周继续按当前节奏推进，保持每日练习、即时反馈和错题回看，这条上升曲线先不要打断。');
+  }
+
   res.json(
     ok({
       studentId: student.id,
@@ -574,6 +597,7 @@ app.get('/api/v1/students/:studentId/weekly-review', (req, res) => {
       strategyChanges: strategyLogs,
       explanationSignals: signalCounts,
       highlights,
+      nextWeekAdvice,
       agentPlan: plan,
     }),
   );
@@ -596,7 +620,7 @@ app.post('/api/v1/sessions', (req, res) => {
 });
 
 app.post('/api/v1/question-analyses', async (req, res) => {
-  const { studentId, sessionId, questionText, imageUrl, studentComment } = req.body ?? {};
+  const { studentId, sessionId, questionText, imageUrl, studentComment, inputMode } = req.body ?? {};
   if (!store.getStudent(studentId)) {
     res.status(404).json(notFound('student not found'));
     return;
@@ -608,12 +632,23 @@ app.post('/api/v1/question-analyses', async (req, res) => {
     return;
   }
 
-  const analysisResult = await analyzeQuestion(String(questionText ?? ''), studentComment, studentId);
+  const rawQuestionText = String(questionText ?? '').trim();
+  const rawStudentComment = String(studentComment ?? '').trim();
+  const effectiveQuestionText =
+    rawQuestionText ||
+    (rawStudentComment ? `[学生薄弱点描述] ${rawStudentComment}` : '');
+
+  if (!effectiveQuestionText) {
+    res.status(400).json({ code: 400, message: '请先输入题目或描述薄弱点', data: null });
+    return;
+  }
+
+  const analysisResult = await analyzeQuestion(effectiveQuestionText, rawStudentComment, studentId);
   const analysis = store.createAnalysis({
     sessionId,
     studentId,
     subject: '英语',
-    originalQuestionText: questionText,
+    originalQuestionText: effectiveQuestionText,
     originalImageUrl: imageUrl,
     questionType: analysisResult.questionType,
     knowledgePoints: analysisResult.knowledgePoints,
@@ -631,6 +666,7 @@ app.post('/api/v1/question-analyses', async (req, res) => {
       knowledgePoints: analysis.knowledgePoints,
       difficulty: analysis.difficulty,
       likelyStuckPoints: analysis.likelyStuckPoints,
+      inputMode: inputMode === 'weakness' ? 'weakness' : 'question',
       nextAction: 'ask_where_stuck',
       actionOptions: ['ask_where_stuck', 'show_hint', 'show_full_solution'],
       explanation: analysis.explanationContent,

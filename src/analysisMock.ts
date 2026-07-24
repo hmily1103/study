@@ -27,6 +27,67 @@ export interface PracticeSelectionOptions {
   prioritizeBasics?: boolean;
 }
 
+function buildWeaknessAnalysis(text: string): AnalysisResult | null {
+  if (
+    text.includes('时态') ||
+    text.includes('一般过去时') ||
+    text.includes('一般现在时') ||
+    text.includes('过去时') ||
+    text.includes('past tense')
+  ) {
+    return {
+      questionType: '时态专项训练',
+      knowledgePoints: ['一般过去时', '时间状语识别'],
+      difficulty: 'basic',
+      likelyStuckPoints: ['先看到动词就猜答案，没有先找时间提示词', '分不清动词原形、三单和过去式'],
+      explanationContent: {
+        guidedQuestions: ['你会不会先圈出 yesterday / last / ago 这类时间词？', '这道题更像在考“时间判断”还是“动词变形”？'],
+        hints: ['时态题先找时间标志词，再决定动词形式。'],
+        fullSolutionSteps: ['先找时间词', '判断动作发生在过去/现在/将来', '再选对应的动词形式', '最后把句子代回去通读'],
+        finalAnswer: '如果你是“时态总错”，先不要急着刷很多题。先把“时间词 -> 时态 -> 动词形式”这条判断链练顺，再做题会稳很多。',
+        keyTrap: '很多学生不是不会语法，而是做题时没有先判断时间线，直接靠语感选。',
+        mnemonic: '先圈时间词，再看动词形。',
+      },
+    };
+  }
+
+  if (text.includes('完形') || text.includes('cloze')) {
+    return {
+      questionType: '完形填空题',
+      knowledgePoints: ['完形填空', '上下文逻辑', '词义辨析'],
+      difficulty: 'medium',
+      likelyStuckPoints: ['只盯空格本身，不看前后句逻辑', '词义差不多的选项分不清，要么靠感觉，要么逐个乱试'],
+      explanationContent: {
+        guidedQuestions: ['你做完形时，会先通读文章大意，还是一上来就逐空选？', '你更常错在词义辨析、固定搭配，还是上下文逻辑？'],
+        hints: ['完形先看整段意思，再回到每个空判断“这句话想表达什么”。'],
+        fullSolutionSteps: ['先快速读全文，知道大意', '逐空判断这空缺的是哪类词', '看前后句逻辑、代词指代、固定搭配', '最后把答案带回全文顺读一遍'],
+        finalAnswer: '完形填空不是单词题堆起来，而是“词汇 + 语法 + 语篇逻辑”的综合题。你现在更需要练的是上下文判断顺序，而不是只背选项。',
+        keyTrap: '最常见的问题是没有先建立文章主线，做题时每一空都像“第一次见”。',
+        mnemonic: '先通读，后逐空；先语境，后选项。',
+      },
+    };
+  }
+
+  if (text.includes('阅读') || text.includes('阅读理解') || text.includes('read')) {
+    return {
+      questionType: '阅读理解题',
+      knowledgePoints: ['阅读细节定位', '主旨判断'],
+      difficulty: 'medium',
+      likelyStuckPoints: ['题干关键词不会回文定位', '主旨题容易只看开头，不看全文中心'],
+      explanationContent: {
+        guidedQuestions: ['你是找不到原文定位句，还是能定位但总被干扰项骗？', '主旨题时，你会不会先总结每段都在说什么？'],
+        hints: ['阅读题先划题干关键词，再回原文找对应句。'],
+        fullSolutionSteps: ['先读题干', '划关键词', '回原文定位', '逐项比对，排除偷换概念的选项'],
+        finalAnswer: '如果你觉得阅读总错，先别急着刷整套卷。先把“题干关键词定位”和“主旨句判断”两个动作练熟，阅读会明显稳下来。',
+        keyTrap: '很多错题不是单词不会，而是没有按“题干 -> 定位 -> 比对”的顺序做。',
+        mnemonic: '先题后文，定位再选。',
+      },
+    };
+  }
+
+  return null;
+}
+
 function shuffleArray<T>(items: T[]): T[] {
   const copied = [...items];
   for (let index = copied.length - 1; index > 0; index -= 1) {
@@ -115,6 +176,10 @@ function selectFromPool(pool: PracticeSeed[], options: PracticeSelectionOptions 
 
 export function analyzeQuestion(questionText: string, studentComment?: string): AnalysisResult {
   const text = `${questionText} ${studentComment ?? ''}`.toLowerCase();
+  const weaknessResult = buildWeaknessAnalysis(text);
+  if (weaknessResult) {
+    return weaknessResult;
+  }
 
   if (text.includes('yesterday') || text.includes('last ') || text.includes('ago') || text.includes('went')) {
     return {
@@ -271,6 +336,65 @@ function buildPastTensePool(): PracticeSeed[] {
       variantType: 'advanced',
       answerReference: 'B. made',
       explanation: 'Last month 提示一般过去时，动词用 made。',
+    },
+  ];
+}
+
+function buildClozePool(): PracticeSeed[] {
+  const groupId = 'mock-cloze-logic';
+  const passage =
+    'Tom used to dislike English, especially cloze tests. One day his teacher told him not to look at only one sentence. She asked him to read the whole passage first, because the answers often depend on the __1__ around the blank. Tom tried this way and found that some words could be chosen only after he understood the main __2__ of the passage. After a few weeks, he became more careful and his scores began to __3__.';
+  return [
+    {
+      prompt: '完形填空第 1 空',
+      options: [
+        { label: 'A', text: 'pictures' },
+        { label: 'B', text: 'sentences' },
+        { label: 'C', text: 'desks' },
+        { label: 'D', text: 'games' },
+      ],
+      correctOption: 'B',
+      difficulty: 'basic',
+      variantType: 'cloze',
+      answerReference: 'B. sentences',
+      explanation: '前文说不要只看一句，而要看空格前后的内容，所以这里是 surrounding sentences。',
+      clozeGroupId: groupId,
+      clozePassage: passage,
+      blankIndex: 1,
+    },
+    {
+      prompt: '完形填空第 2 空',
+      options: [
+        { label: 'A', text: 'idea' },
+        { label: 'B', text: 'price' },
+        { label: 'C', text: 'color' },
+        { label: 'D', text: 'shape' },
+      ],
+      correctOption: 'A',
+      difficulty: 'medium',
+      variantType: 'cloze',
+      answerReference: 'A. idea',
+      explanation: 'main idea 是固定搭配，表示“主旨大意”。',
+      clozeGroupId: groupId,
+      clozePassage: passage,
+      blankIndex: 2,
+    },
+    {
+      prompt: '完形填空第 3 空',
+      options: [
+        { label: 'A', text: 'hide' },
+        { label: 'B', text: 'fall' },
+        { label: 'C', text: 'improve' },
+        { label: 'D', text: 'stop' },
+      ],
+      correctOption: 'C',
+      difficulty: 'medium',
+      variantType: 'cloze',
+      answerReference: 'C. improve',
+      explanation: '前文说他变得更认真，所以分数开始提高，用 improve 最符合语境。',
+      clozeGroupId: groupId,
+      clozePassage: passage,
+      blankIndex: 3,
     },
   ];
 }
@@ -457,6 +581,14 @@ export function generatePracticeSet(
   knowledgePoints: string[],
   options: PracticeSelectionOptions = {},
 ): PracticeSeed[] {
+  if (knowledgePoints.includes('完形填空')) {
+    return selectFromPool(buildClozePool(), options);
+  }
+
+  if (knowledgePoints.includes('一般过去时')) {
+    return selectFromPool(buildPastTensePool(), options);
+  }
+
   if (knowledgePoints.includes('一般过去时')) {
     return selectFromPool(buildPastTensePool(), options);
   }

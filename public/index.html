@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
@@ -130,6 +130,42 @@
         border-radius: 16px;
         padding: 14px;
         background: #fffdfa;
+      }
+      .plan-day-card.is-next {
+        border-color: #e7a76b;
+        box-shadow: 0 0 0 2px rgba(178, 92, 46, 0.12);
+        background: #fff8f1;
+      }
+      .plan-day-card.is-complete {
+        background: #f8fcf9;
+      }
+      .plan-day-card.plan-day-flash {
+        animation: planFlash 1.4s ease;
+      }
+      .plan-day-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .plan-day-progress {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .plan-day-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        background: #ffe9d8;
+        color: var(--brand);
+      }
+      @keyframes planFlash {
+        0% { transform: translateY(0); box-shadow: 0 0 0 0 rgba(178, 92, 46, 0.28); }
+        35% { transform: translateY(-2px); box-shadow: 0 0 0 8px rgba(178, 92, 46, 0.12); }
+        100% { transform: translateY(0); box-shadow: 0 0 0 0 rgba(178, 92, 46, 0); }
       }
       .status {
         padding: 12px 14px;
@@ -367,12 +403,23 @@
 
             <div>
               <h2>输入题目或薄弱点</h2>
+              <div class="button-row" style="margin-bottom:10px;">
+                <button id="inputModeQuestionBtn" class="secondary">贴题讲解</button>
+                <button id="inputModeWeaknessBtn" class="secondary">描述弱点</button>
+              </div>
+              <div id="inputModeHint" class="small" style="margin-bottom:10px;">贴一道题进来，系统会先讲解，再生成同类练习。</div>
               <label>题目内容
                 <textarea id="questionText">I ___ to school yesterday. A. go B. goes C. went D. going</textarea>
               </label>
               <label>学生补充
                 <input id="studentComment" value="我总是分不清一般过去时" />
               </label>
+              <div class="small" style="margin-top:6px;">
+                快速示例：
+                <button class="link" data-weakness-example="我时态比较差，尤其是一般过去时">时态比较差</button>
+                <button class="link" data-weakness-example="我不太会做完形填空，总是看不懂上下文">不会完形填空</button>
+                <button class="link" data-weakness-example="我阅读理解老是定位不到答案">阅读定位差</button>
+              </div>
               <label class="auto-toggle"><input type="checkbox" id="autoAnalyzeChk" checked /> 粘贴后自动分析（省去手动点按钮）</label>
               <div class="button-row" style="margin-top:12px;">
                 <button id="analyzeBtn">分析并讲解</button>
@@ -582,6 +629,12 @@
 
       <section id="view-weekly" class="view parent-only">
         <p class="subhead">这里看最近 7 天的训练复盘：练了多少、稳了哪些、哪些地方还在反复卡住，以及 Agent 为什么会这样调整你下一轮的策略。</p>
+        <div class="toolbar no-print" style="margin-bottom:10px;">
+          <div class="button-row">
+            <button id="exportWeeklyReviewPdf" class="secondary">瀵煎嚭 PDF锛堜竴鍛ㄥ鐩橈級</button>
+            <button id="copyWeeklyReviewSummary" class="secondary">澶嶅埗澶嶇洏鎽樿</button>
+          </div>
+        </div>
         <div id="weeklyReviewPanel"></div>
       </section>
 
@@ -627,11 +680,29 @@
         latestAgentPlan: null,
         abandonedAnalysisIds: new Set(),
         weeklyReviewData: null,
+        planFlashDayKey: '',
+        inputMode: 'question',
       };
 
       const $ = (id) => document.getElementById(id);
       function escapeHtml(s) {
         return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      function setInputMode(mode) {
+        state.inputMode = mode === 'weakness' ? 'weakness' : 'question';
+        const isWeakness = state.inputMode === 'weakness';
+        $('inputModeQuestionBtn')?.classList.toggle('secondary', isWeakness);
+        $('inputModeWeaknessBtn')?.classList.toggle('secondary', !isWeakness);
+        $('inputModeHint').textContent = isWeakness
+          ? '直接描述不会的点，例如“我时态比较差”或“我不太会做完形填空”，系统会先诊断，再给针对练习。'
+          : '贴一道题进来，系统会先讲解，再生成同类练习。';
+        $('questionText').placeholder = isWeakness
+          ? '这里可以留空；如果有代表题也可以补充。'
+          : '粘贴或输入一道具体题目';
+        $('studentComment').placeholder = isWeakness
+          ? '例如：我时态比较差，我不太会做完形填空'
+          : '例如：我总是分不清一般过去时';
       }
 
       /* ---------- 视图切换 ---------- */
@@ -758,6 +829,7 @@
         if (!plan) {
           return '<div class="small">继续练习后，Agent 会生成下一步建议。</div>';
         }
+        const recommendedDayKey = getRecommendedPlanDayKey(plan);
         const focusTags = (plan.focusKnowledgePoints || []).length
           ? plan.focusKnowledgePoints.map((item) => `<span class="tag">${escapeHtml(item)}</span>`).join('')
           : '<span class="tag">先积累更多作答数据</span>';
@@ -772,18 +844,30 @@
             <div class="card" style="margin-top:12px;">
               <h3>三天短计划</h3>
               ${(plan.threeDayPlan || [])
-                .map(
-                  (day) => `
-                    <div class="card" style="margin-top:10px;">
-                      <div><strong>${escapeHtml(day.dateLabel)}</strong> · ${escapeHtml(day.theme || '训练安排')}</div>
+                .map((day) => {
+                  const totalTasks = (day.tasks || []).length;
+                  const completedTasks = (day.tasks || []).filter((item) => item.completed).length;
+                  const isComplete = totalTasks > 0 && completedTasks === totalTasks;
+                  const classes = ['card', 'plan-day-card'];
+                  if (isComplete) classes.push('is-complete');
+                  if (recommendedDayKey && recommendedDayKey === day.dayKey) classes.push('is-next');
+                  return `
+                    <div class="${classes.join(' ')}" data-plan-day-card="${escapeHtml(day.dayKey)}" style="margin-top:10px;">
+                      <div class="plan-day-head">
+                        <div><strong>${escapeHtml(day.dateLabel)}</strong> · ${escapeHtml(day.theme || '训练安排')}</div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                          ${recommendedDayKey === day.dayKey ? '<span class="plan-day-badge">当前推荐</span>' : ''}
+                          <span class="plan-day-progress">已完成 ${completedTasks}/${totalTasks}</span>
+                        </div>
+                      </div>
                       <div class="small" style="margin-top:6px;">${escapeHtml(day.goal || '')}</div>
                       <ul class="list">
                         ${(day.tasks || [])
                           .map((item) => `<li><label style="display:flex; gap:8px; align-items:flex-start; color:inherit;"><input type="checkbox" data-plan-day="${escapeHtml(day.dayKey)}" data-plan-action="${escapeHtml(item.actionId)}" ${item.completed ? 'checked' : ''} /><span><strong>${escapeHtml(item.title)}</strong>：${escapeHtml(item.detail)} <span class="small">(${priorityLabel(item.priority)})</span></span></label></li>`)
                           .join('')}
                       </ul>
-                    </div>`,
-                )
+                    </div>`;
+                })
                 .join('')}
             </div>
           `
@@ -835,6 +919,7 @@
           ${renderAgentPlan(plan)}
         `;
         bindAgentPlanActions();
+        applyPlanDayFlash();
       }
 
       async function refreshStrategyInsights() {
@@ -889,6 +974,37 @@
         });
       }
 
+      function getPlanDay(plan, dayKey) {
+        return (plan?.threeDayPlan || []).find((day) => day.dayKey === dayKey) || null;
+      }
+
+      function isPlanDayComplete(day) {
+        const tasks = day?.tasks || [];
+        return tasks.length > 0 && tasks.every((item) => item.completed);
+      }
+
+      function getRecommendedPlanDayKey(plan) {
+        const days = plan?.threeDayPlan || [];
+        const nextDay = days.find((day) => !isPlanDayComplete(day));
+        return nextDay?.dayKey || '';
+      }
+
+      function applyPlanDayFlash() {
+        if (!state.planFlashDayKey) return;
+        const selector = `[data-plan-day-card="${state.planFlashDayKey}"]`;
+        const cards = [...document.querySelectorAll(selector)];
+        if (!cards.length) {
+          state.planFlashDayKey = '';
+          return;
+        }
+        cards.forEach((card, index) => {
+          card.classList.add('plan-day-flash');
+          if (index === 0) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          window.setTimeout(() => card.classList.remove('plan-day-flash'), 1500);
+        });
+        state.planFlashDayKey = '';
+      }
+
       async function startAgentNextPractice() {
         if (!state.studentId) {
           alert('请先选择学生。');
@@ -918,14 +1034,24 @@
       async function togglePlanTask(dayKey, actionId, completed) {
         if (!state.studentId) return;
         try {
+          const previousPlan = state.latestAgentPlan;
+          const previousDay = getPlanDay(previousPlan, dayKey);
+          const previousDayComplete = isPlanDayComplete(previousDay);
           const data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/study-plan/tasks`, 'PATCH', {
             dayKey,
             actionId,
             completed,
           });
-          state.latestAgentPlan = data.agentPlan || state.latestAgentPlan;
+          const updatedPlan = data.agentPlan || state.latestAgentPlan;
+          const updatedDay = getPlanDay(updatedPlan, dayKey);
+          const updatedDayComplete = isPlanDayComplete(updatedDay);
+          state.latestAgentPlan = updatedPlan;
+          if (completed && !previousDayComplete && updatedDayComplete) {
+            state.planFlashDayKey = getRecommendedPlanDayKey(updatedPlan);
+          }
           renderStrategyPanel();
           if ($('view-progress')?.classList.contains('active')) await renderProgress();
+          if ($('view-weekly')?.classList.contains('active')) await renderWeeklyReview();
         } catch (error) {
           alert(error.message);
         }
@@ -996,8 +1122,9 @@
         const steps = (ec.fullSolutionSteps || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
         const keyTrap = (ec.keyTrap || '').trim();
         const mnemonic = (ec.mnemonic || '').trim();
+        const title = data.inputMode === 'weakness' ? '弱点诊断结果' : '讲解结果';
         $('analysisPanel').innerHTML = `
-          <h3>讲解结果</h3>
+          <h3>${title}</h3>
           <div class="tag-row">${kp}<span class="tag">难度：${escapeHtml(data.difficulty || '')}</span><span class="tag">题型：${escapeHtml(data.questionType || '')}</span></div>
           ${stuck ? `<div class="ex-card ex-stuck"><div class="ex-card-h">🚧 可能卡点</div><ul class="list">${stuck}</ul></div>` : ''}
           <div class="ex-grid">
@@ -1655,6 +1782,7 @@
             ${planHtml}
           `;
           bindAgentPlanActions();
+          applyPlanDayFlash();
         } catch (error) {
           el.innerHTML = `<div class="card"><div class="small">加载失败：${escapeHtml(error.message)}</div></div>`;
         }
@@ -1698,6 +1826,9 @@
           const highlightRows = (data.highlights || []).length
             ? `<ul class="list">${data.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
             : '<div class="small">继续积累数据后，这里会有更具体的复盘结论。</div>';
+          const adviceRows = (data.nextWeekAdvice || []).length
+            ? `<ul class="list">${data.nextWeekAdvice.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+            : '<div class="small">继续积累本周数据后，Agent 会给出更具体的下周建议。</div>';
           const planHtml = renderAgentPlan(data.agentPlan);
 
           panel.innerHTML = `
@@ -1727,9 +1858,14 @@
               <h3>策略变化记录</h3>
               ${strategyRows}
             </div>
+            <div class="card">
+              <h3>下周建议</h3>
+              ${adviceRows}
+            </div>
             ${planHtml}
           `;
           bindAgentPlanActions();
+          applyPlanDayFlash();
         } catch (error) {
           panel.innerHTML = `<div class="card"><div class="small">加载一周复盘失败：${escapeHtml(error.message)}</div></div>`;
         }
@@ -1850,7 +1986,64 @@
         doExport('练习记录', head + typeSec + weakSec + recentSec);
       }
 
-      function rebuildActiveSelect() {
+
+      async function exportWeeklyReviewPDF() {
+        if (!state.studentId) {
+          alert('请先在「学生信息」页选择一名学生。');
+          return;
+        }
+        let data = state.weeklyReviewData;
+        if (!data) {
+          data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/weekly-review`);
+        }
+        const overview = data.overview || {};
+        const stu = currentStudent();
+        const stage = (stu && (stu.gradeStage || stu.grade)) || '未设置';
+        const highlights = (data.highlights || []).length
+          ? `<ul class="exp-list">${data.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+          : '<div class="exp-empty">暂无复盘结论</div>';
+        const advice = (data.nextWeekAdvice || []).length
+          ? `<ul class="exp-list">${data.nextWeekAdvice.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+          : '<div class="exp-empty">暂无下周建议</div>';
+        const daily = (data.dailyReview || []).length
+          ? data.dailyReview.map((day) => `<div class="exp-row"><span>${escapeHtml(day.label)}</span><span>作答 ${day.attempts} 次 · 正确率 ${Math.round((day.accuracy || 0) * 100)}% · 完成 ${day.completedTasks} 项</span></div>`).join('')
+          : '<div class="exp-empty">本周还没有练习记录</div>';
+        const weakRows = (data.weeklyWeakPoints || []).length
+          ? data.weeklyWeakPoints.map((item) => `<div class="exp-row"><span>${escapeHtml(item.knowledgePoint)}</span><span>错 ${item.wrong} · 对 ${item.correct} · 共 ${item.attempts} 次</span></div>`).join('')
+          : '<div class="exp-empty">暂无本周薄弱点</div>';
+        const head = `
+          <h2>一周复盘 · ${escapeHtml(stu ? stu.name : '学生')}</h2>
+          <div class="exp-meta">学段：${escapeHtml(stage)} · 导出时间：${new Date().toLocaleString()}</div>
+          <div class="exp-summary">本周作答 ${overview.totalAttempts ?? 0} 次 · 正确率 ${overview.accuracy ? Math.round(overview.accuracy * 100) + '%' : '—'} · 计划完成 ${overview.completedPlanTasks ?? 0}/${overview.totalPlanTasks ?? 0}</div>`;
+        doExport('一周复盘', head + '<h3>本周结论</h3>' + highlights + '<h3>下周建议</h3>' + advice + '<h3>7 天节奏</h3>' + daily + '<h3>本周薄弱点</h3>' + weakRows);
+      }
+
+      async function copyWeeklyReviewSummary() {
+        if (!state.studentId) {
+          alert('请先在「学生信息」页选择一名学生。');
+          return;
+        }
+        let data = state.weeklyReviewData;
+        if (!data) {
+          data = await api(`/api/v1/students/${encodeURIComponent(state.studentId)}/weekly-review`);
+        }
+        const overview = data.overview || {};
+        const stu = currentStudent();
+        const lines = [
+          `${stu ? stu.name : '学生'} 一周复盘`,
+          `本周作答：${overview.totalAttempts ?? 0} 次`,
+          `本周正确率：${overview.accuracy ? Math.round(overview.accuracy * 100) + '%' : '—'}`,
+          `计划完成：${overview.completedPlanTasks ?? 0}/${overview.totalPlanTasks ?? 0}`,
+          '',
+          '本周结论：',
+          ...((data.highlights || []).length ? data.highlights.map((item) => `- ${item}`) : ['- 暂无']),
+          '',
+          '下周建议：',
+          ...((data.nextWeekAdvice || []).length ? data.nextWeekAdvice.map((item) => `- ${item}`) : ['- 暂无']),
+        ];
+        await navigator.clipboard.writeText(lines.join('\n'));
+        alert('已复制一周复盘摘要，可以直接发给家长或老师。');
+      }      function rebuildActiveSelect() {
         const sel = $('activeStudentSelect');
         if (!sel) return;
         if (!state.studentList.length) {
@@ -2031,15 +2224,21 @@
           return false;
         }
         const text = $('questionText').value.trim();
-        if (!text) {
+        const comment = $('studentComment').value.trim();
+        if (state.inputMode === 'question' && !text) {
           if (!silent) alert('请先粘贴或输入题目内容');
           return false;
         }
+        if (state.inputMode === 'weakness' && !text && !comment) {
+          if (!silent) alert('请先描述你哪里不会，比如“我时态比较差”');
+          return false;
+        }
         if (state.analyzing) return false;
-        if (state.analysisId && text !== state.lastAnalyzedText) {
+        const compareText = state.inputMode === 'weakness' ? `${text}\n${comment}`.trim() : text;
+        if (state.analysisId && compareText !== state.lastAnalyzedText) {
           await recordAbandonedSession();
         }
-        if (!force && text === state.lastAnalyzedText) return false; // 同一题已分析过，避免重复调用
+        if (!force && compareText === state.lastAnalyzedText) return false; // 同一输入已分析过，避免重复调用
         state.analyzing = true;
         try {
           await ensureSessionExists();
@@ -2048,9 +2247,10 @@
             sessionId: state.sessionId,
             questionText: $('questionText').value,
             studentComment: $('studentComment').value,
+            inputMode: state.inputMode,
           });
           state.analysisId = data.analysisId;
-          state.lastAnalyzedText = text;
+          state.lastAnalyzedText = compareText;
           state.practiceQuestions = [];
           state.answeredQuestionIds = new Set();
           state.latestResults = {};
@@ -2080,9 +2280,22 @@
         chk.addEventListener('change', () => localStorage.setItem('autoAnalyze', chk.checked ? '1' : '0'));
       })();
 
+      setInputMode('question');
+      $('inputModeQuestionBtn')?.addEventListener('click', () => setInputMode('question'));
+      $('inputModeWeaknessBtn')?.addEventListener('click', () => setInputMode('weakness'));
+      document.querySelectorAll('[data-weakness-example]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setInputMode('weakness');
+          $('studentComment').value = btn.dataset.weaknessExample || '';
+          $('questionText').value = '';
+          $('studentComment').focus();
+        });
+      });
+
       // 粘贴即分析：从网上/资料复制题目贴进来后，自动触发讲解（默认开，开关记忆在本地）
       let pasteTimer = null;
       $('questionText')?.addEventListener('paste', () => {
+        if (state.inputMode !== 'question') return;
         if (!getAutoAnalyze()) return;
         clearTimeout(pasteTimer);
         pasteTimer = setTimeout(() => analyzeQuestion({ silent: true }), 700);
@@ -2723,3 +2936,4 @@
     </script>
   </body>
 </html>
+
